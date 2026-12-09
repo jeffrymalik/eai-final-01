@@ -1,0 +1,49 @@
+syntax = "proto3";
+
+package kantin.v1;
+
+// gRPC unary: Backend A (Pemesanan Kantin) -> Backend B (Dapur Kantin).
+// Dipanggil saat mahasiswa menekan "Pesan", SEBELUM A menyimpan pesanan.
+// Hasilnya hanya pre-check sesaat, BUKAN reservasi porsi.
+// B tetap memvalidasi stok lagi saat memproses command PrepareOrder.
+//
+// Alamat di network Compose: app-b:50051
+// Metadata wajib: "x-service-token" (identitas layanan A, disimpan di backend A, bukan di frontend)
+// Deadline di sisi A: 2 detik
+service KitchenService {
+  rpc CheckMenuAvailability(CheckMenuAvailabilityRequest)
+      returns (CheckMenuAvailabilityResponse);
+}
+
+message OrderLine {
+  string menu_id = 1;   // contoh: "MN-001"
+  int32 quantity = 2;   // 1..10
+}
+
+message CheckMenuAvailabilityRequest {
+  string correlation_id = 1;      // UUID yang sama dipakai di command & event transaksi ini
+  repeated OrderLine items = 2;   // minimal 1 item
+}
+
+message LineAvailability {
+  string menu_id = 1;
+  bool available = 2;
+  int32 portions_left = 3;
+  // Kosong jika tersedia. Nilai: "OUT_OF_STOCK", "INSUFFICIENT_PORTIONS",
+  // "MENU_NOT_FOUND", "MENU_INACTIVE"
+  string reason = 4;
+}
+
+message CheckMenuAvailabilityResponse {
+  bool all_available = 1;
+  repeated LineAvailability items = 2;
+  string checked_at = 3;  // ISO-8601 dengan zona waktu, contoh "2026-12-09T13:10:00+07:00"
+}
+
+// Kode error gRPC yang dipakai B:
+//   INVALID_ARGUMENT  -> items kosong, quantity di luar 1..10, menu_id duplikat
+//   UNAUTHENTICATED   -> x-service-token tidak ada / salah
+//   UNAVAILABLE       -> B tidak bisa melayani (mis. database B bermasalah)
+// Ditangani A:
+//   DEADLINE_EXCEEDED -> A TIDAK menyimpan pesanan; UI menampilkan
+//                        "Dapur tidak merespons, coba lagi" (bukan sukses palsu)

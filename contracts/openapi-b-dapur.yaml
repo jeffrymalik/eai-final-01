@@ -1,0 +1,183 @@
+openapi: 3.1.0
+info:
+  title: Dapur Kantin API (Aplikasi B)
+  version: 1.0.0
+  description: |
+    API REST milik Aplikasi B.
+    - `/v1/menu` dipanggil oleh Backend A (service-to-service, header X-Service-Token).
+    - `/v1/operator/*` dipanggil oleh UI B (operator dapur yang login).
+servers:
+  - url: http://localhost:8002
+    description: Akses dari host (browser / Swagger)
+  - url: http://app-b:8002
+    description: Akses dari container A di network Compose
+
+components:
+  securitySchemes:
+    ServiceToken:
+      type: apiKey
+      in: header
+      name: X-Service-Token
+    OperatorBearer:
+      type: http
+      scheme: bearer
+
+  schemas:
+    MenuItem:
+      type: object
+      required: [menu_id, name, category, price, portions_left, is_active]
+      properties:
+        menu_id: { type: string, example: "MN-001" }
+        name: { type: string, example: "Nasi Goreng Ayam" }
+        category: { type: string, enum: [MAKANAN, MINUMAN, CEMILAN] }
+        price: { type: integer, description: "Rupiah", example: 15000 }
+        portions_left: { type: integer, minimum: 0, example: 12 }
+        is_active: { type: boolean }
+
+    KitchenOrder:
+      type: object
+      required: [transaction_id, correlation_id, status, aggregate_version, items, received_at]
+      properties:
+        transaction_id: { type: string, format: uuid }
+        correlation_id: { type: string, format: uuid }
+        queue_number: { type: integer, nullable: true, example: 7 }
+        status: { $ref: "#/components/schemas/OrderStatus" }
+        aggregate_version: { type: integer, minimum: 1 }
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              menu_id: { type: string }
+              name: { type: string }
+              quantity: { type: integer }
+        note: { type: string, nullable: true }
+        received_at: { type: string, format: date-time }
+
+    OrderStatus:
+      type: string
+      enum: [ACCEPTED, REJECTED, PREPARING, READY, PICKED_UP]
+
+    StatusUpdate:
+      type: object
+      required: [next_status, expected_version]
+      properties:
+        next_status: { type: string, enum: [PREPARING, READY, PICKED_UP] }
+        expected_version:
+          type: integer
+          description: Versi yang dilihat operator; jika berbeda -> 409 (mencegah dua operator menimpa)
+
+    WorkerState:
+      type: object
+      properties:
+        worker: { type: string, enum: [RUNNING, PAUSED] }
+        queue_depth: { type: integer, nullable: true }
+
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string, example: "MENU_UNAVAILABLE" }
+        message: { type: string }
+        correlation_id: { type: string, nullable: true }
+
+paths:
+  /v1/menu:
+    get:
+      summary: Daftar menu (dipanggil Backend A)
+      security: [{ ServiceToken: [] }]
+      parameters:
+        - in: query
+          name: category
+          schema: { type: string, enum: [MAKANAN, MINUMAN, CEMILAN] }
+        - in: query
+          name: active_only
+          schema: { type: boolean, default: true }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/MenuItem" }
+                  generated_at: { type: string, format: date-time }
+        "401": { description: Service token salah, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "503": { description: B tidak siap, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  /v1/operator/orders:
+    get:
+      summary: Antrean pesanan dapur (UI B)
+      security: [{ OperatorBearer: [] }]
+      parameters:
+        - in: query
+          name: status
+          schema: { $ref: "#/components/schemas/OrderStatus" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/KitchenOrder" }
+        "401": { description: Belum login }
+        "403": { description: Bukan peran operator }
+
+  /v1/operator/orders/{transaction_id}/status:
+    post:
+      summary: Operator mengubah status pesanan (memicu event Kafka baru)
+      security: [{ OperatorBearer: [] }]
+      parameters:
+        - in: path
+          name: transaction_id
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/StatusUpdate" }
+      responses:
+        "200":
+          description: Status berubah, aggregate_version naik, event disimpan di outbox B
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KitchenOrder" }
+        "401": { description: Belum login }
+        "403": { description: Bukan peran operator }
+        "404": { description: Pesanan tidak ditemukan }
+        "409": { description: Transisi status tidak valid atau expected_version tidak cocok }
+
+  /v1/operator/worker:
+    get:
+      summary: Status worker PrepareOrder
+      security: [{ OperatorBearer: [] }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/WorkerState" } } } }
+  /v1/operator/worker/pause:
+    post:
+      summary: Hentikan konsumsi queue (API B tetap hidup)
+      security: [{ OperatorBearer: [] }]
+      responses:
+        "200": { description: Worker PAUSED, content: { application/json: { schema: { $ref: "#/components/schemas/WorkerState" } } } }
+  /v1/operator/worker/resume:
+    post:
+      summary: Lanjutkan konsumsi queue
+      security: [{ OperatorBearer: [] }]
+      responses:
+        "200": { description: Worker RUNNING, content: { application/json: { schema: { $ref: "#/components/schemas/WorkerState" } } } }
+
+  /health/live:
+    get:
+      summary: Proses hidup
+      responses: { "200": { description: OK } }
+  /health/ready:
+    get:
+      summary: Siap melayani - DB, RabbitMQ, Kafka, dan worker dicek (bukan sekadar container running)
+      responses:
+        "200": { description: Siap }
+        "503": { description: Ada komponen yang belum siap, body menyebut komponennya }

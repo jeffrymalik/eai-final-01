@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "kantin/order-status-changed.v1",
+  "title": "order.status.changed event (B -> A via Kafka)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "event_id",
+    "event_type",
+    "schema_version",
+    "correlation_id",
+    "transaction_id",
+    "aggregate_version",
+    "occurred_at",
+    "data"
+  ],
+  "properties": {
+    "event_id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Unik per perubahan status. Dibuat saat baris outbox B ditulis. A mendeduplikasi berdasarkan ini."
+    },
+    "event_type": { "const": "OrderStatusChanged" },
+    "schema_version": { "const": 1 },
+    "correlation_id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Disalin dari command PrepareOrder."
+    },
+    "transaction_id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Juga dipakai sebagai KEY pesan Kafka, agar semua event satu pesanan berada di partition yang sama (urutan terjaga)."
+    },
+    "aggregate_version": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Naik 1 setiap status berubah di B. A mengabaikan event dengan versi <= versi yang sudah tersimpan."
+    },
+    "occurred_at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "(Z|[+-]\\d{2}:\\d{2})$"
+    },
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "previous_status"],
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": ["ACCEPTED", "REJECTED", "PREPARING", "READY", "PICKED_UP", "FAILED"]
+        },
+        "previous_status": {
+          "type": ["string", "null"],
+          "description": "null untuk event pertama (versi 1)."
+        },
+        "queue_number": { "type": ["integer", "null"] },
+        "reason": {
+          "type": ["string", "null"],
+          "description": "Diisi untuk REJECTED/FAILED, contoh: INSUFFICIENT_PORTIONS, MENU_INACTIVE, INVALID_COMMAND, RETRY_EXHAUSTED."
+        },
+        "estimated_ready_at": { "type": ["string", "null"], "format": "date-time" }
+      }
+    }
+  },
+  "examples": [
+    {
+      "event_id": "e1b2c3d4-0001-4a5b-8c9d-0e1f2a3b4c5d",
+      "event_type": "OrderStatusChanged",
+      "schema_version": 1,
+      "correlation_id": "9e2a6d1c-55b0-4f7e-8c3a-1d2b3c4d5e6f",
+      "transaction_id": "c0a8012e-7f3b-4e21-b8d4-0a1b2c3d4e5f",
+      "aggregate_version": 1,
+      "occurred_at": "2026-12-09T13:10:05+07:00",
+      "data": {
+        "status": "ACCEPTED",
+        "previous_status": null,
+        "queue_number": 7,
+        "reason": null,
+        "estimated_ready_at": "2026-12-09T13:25:00+07:00"
+      }
+    },
+    {
+      "event_id": "e1b2c3d4-0003-4a5b-8c9d-0e1f2a3b4c5d",
+      "event_type": "OrderStatusChanged",
+      "schema_version": 1,
+      "correlation_id": "9e2a6d1c-55b0-4f7e-8c3a-1d2b3c4d5e6f",
+      "transaction_id": "c0a8012e-7f3b-4e21-b8d4-0a1b2c3d4e5f",
+      "aggregate_version": 3,
+      "occurred_at": "2026-12-09T13:22:40+07:00",
+      "data": {
+        "status": "READY",
+        "previous_status": "PREPARING",
+        "queue_number": 7,
+        "reason": null,
+        "estimated_ready_at": null
+      }
+    }
+  ]
+}
