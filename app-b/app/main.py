@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse
 from . import auth, menu, operator_api
 from .config import load_settings
 from .correlation import install_correlation_middleware, setup_logging
+from .dispatcher import OutboxDispatcher
 from .errors import install_error_handlers
 from .grpc_server import start_grpc_server
 from .health import HealthState, monitor
@@ -39,20 +40,32 @@ async def lifespan(app: FastAPI):
     app.state.worker = worker
     await worker.start()
 
+    dispatcher = OutboxDispatcher(settings)
+    app.state.dispatcher = dispatcher
+    await dispatcher.start()
+
     async def probe_worker(_settings) -> str:
         ok, detail = worker.health()
         if not ok:
             raise RuntimeError(detail)
         return detail
 
+    async def probe_dispatcher(_settings) -> str:
+        ok, detail = await dispatcher.health()
+        if not ok:
+            raise RuntimeError(detail)
+        return detail
+
     monitor_task = asyncio.create_task(
-        monitor(app.state.health, settings, {"worker": probe_worker}), name="health-monitor")
+        monitor(app.state.health, settings, {"worker": probe_worker, "outbox_dispatcher": probe_dispatcher}),
+        name="health-monitor")
     log.info("app-b start db=%s kafka=%s simulate_transient_error=%s", settings.db_path,
              settings.kafka_bootstrap_servers, settings.worker_simulate_transient_error)
     try:
         yield
     finally:
         await worker.stop()
+        await dispatcher.stop()
         await grpc_server.stop(grace=3)
         monitor_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):

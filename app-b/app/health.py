@@ -41,6 +41,7 @@ class HealthState:
             "kafka": ComponentStatus(),
             "grpc": ComponentStatus(),
             "worker": ComponentStatus(),
+            "outbox_dispatcher": ComponentStatus(),
         }
     )
 
