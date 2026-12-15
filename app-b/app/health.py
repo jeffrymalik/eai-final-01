@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 import aio_pika
+import grpc
 from aiokafka.admin import AIOKafkaAdminClient
 
 from .config import Settings
@@ -37,6 +38,7 @@ class HealthState:
             "database": ComponentStatus(),
             "rabbitmq": ComponentStatus(),
             "kafka": ComponentStatus(),
+            "grpc": ComponentStatus(),
         }
     )
 
@@ -94,10 +96,17 @@ async def probe_kafka(settings: Settings) -> str:
     return f"terhubung, topic {settings.kafka_topic_status} ada"
 
 
+async def probe_grpc(settings: Settings) -> str:
+    async with grpc.aio.insecure_channel(f"localhost:{settings.grpc_port}") as channel:
+        await asyncio.wait_for(channel.channel_ready(), timeout=PROBE_TIMEOUT_S)
+    return f"listen di port {settings.grpc_port}"
+
+
 PROBES = {
     "database": probe_db,
     "rabbitmq": probe_rabbitmq,
     "kafka": probe_kafka,
+    "grpc": probe_grpc,
 }
 
 

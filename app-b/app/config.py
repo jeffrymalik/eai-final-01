@@ -20,10 +20,14 @@ class Settings:
     service_token: str
     operator_username: str
     operator_password: str
+    grpc_port: int = 50051
+    grpc_simulated_delay_ms: int = 0
 
 
 def load_settings() -> Settings:
     return Settings(
+        grpc_port=int(os.environ.get("GRPC_PORT", "50051")),
+        grpc_simulated_delay_ms=int(os.environ.get("GRPC_SIMULATED_DELAY_MS", "0")),
         operator_username=_require("OPERATOR_USERNAME"),
         operator_password=_require("OPERATOR_PASSWORD"),
         db_path=os.environ.get("DB_PATH", "/data/dapur.db"),

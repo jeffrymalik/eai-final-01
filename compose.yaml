@@ -91,9 +91,12 @@ services:
       SERVICE_TOKEN: ${SERVICE_TOKEN:?isi SERVICE_TOKEN di .env}
       OPERATOR_USERNAME: ${OPERATOR_USERNAME:?isi OPERATOR_USERNAME di .env}
       OPERATOR_PASSWORD: ${OPERATOR_PASSWORD:?isi OPERATOR_PASSWORD di .env}
+      GRPC_PORT: "50051"
+      GRPC_SIMULATED_DELAY_MS: ${GRPC_SIMULATED_DELAY_MS:-0}
       TZ: Asia/Jakarta
     ports:
       - "127.0.0.1:8002:8002" # REST B (+ /docs)
+      - "127.0.0.1:50051:50051" # gRPC B (A memakai app-b:50051 di network Compose)
     volumes:
       - app-b-data:/data # database B terpisah dari database A
     depends_on:

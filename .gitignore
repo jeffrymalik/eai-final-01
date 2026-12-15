@@ -6,3 +6,6 @@ node_modules/
 dist/
 *.db
 *.sqlite3
+
+# stub gRPC hasil generate dari contracts/kantin.proto
+app-b/app/pb/

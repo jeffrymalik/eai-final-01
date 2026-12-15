@@ -16,6 +16,7 @@ from . import auth, menu
 from .config import load_settings
 from .correlation import install_correlation_middleware, setup_logging
 from .errors import install_error_handlers
+from .grpc_server import start_grpc_server
 from .health import HealthState, monitor
 from .seed import seed
 
@@ -31,11 +32,13 @@ async def lifespan(app: FastAPI):
 
     app.state.settings = settings
     app.state.health = HealthState()
+    grpc_server = await start_grpc_server(settings, settings.grpc_port, settings.grpc_simulated_delay_ms)
     monitor_task = asyncio.create_task(monitor(app.state.health, settings), name="health-monitor")
     log.info("app-b start db=%s kafka=%s", settings.db_path, settings.kafka_bootstrap_servers)
     try:
         yield
     finally:
+        await grpc_server.stop(grace=3)
         monitor_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await monitor_task
