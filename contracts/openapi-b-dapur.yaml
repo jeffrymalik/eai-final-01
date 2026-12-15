@@ -53,10 +53,52 @@ components:
               quantity: { type: integer }
         note: { type: string, nullable: true }
         received_at: { type: string, format: date-time }
+        status_reason: { type: string, nullable: true, description: "Diisi untuk REJECTED/FAILED" }
+        pickup_name: { type: string, nullable: true }
+        total_price: { type: integer }
+        updated_at: { type: string, format: date-time }
+
+    KitchenOrderDetail:
+      allOf:
+        - $ref: "#/components/schemas/KitchenOrder"
+        - type: object
+          properties:
+            timeline:
+              type: array
+              description: Event status pesanan ini (dari outbox B), urut aggregate_version
+              items:
+                type: object
+                properties:
+                  event_id: { type: string, format: uuid }
+                  aggregate_version: { type: integer }
+                  status: { type: string }
+                  previous_status: { type: string, nullable: true }
+                  reason: { type: string, nullable: true }
+                  occurred_at: { type: string, format: date-time }
+                  delivery: { type: string, enum: [PENDING, SENT], description: "SENT = sudah dikonfirmasi Kafka" }
+                  sent_at: { type: string, format: date-time, nullable: true }
+
+    Summary:
+      type: object
+      properties:
+        orders_by_status: { type: object, additionalProperties: { type: integer } }
+        low_stock:
+          type: array
+          description: Menu dengan porsi <= 5
+          items:
+            type: object
+            properties:
+              menu_id: { type: string }
+              name: { type: string }
+              portions_left: { type: integer }
+              is_active: { type: boolean }
+        outbox_pending: { type: integer, description: "Event yang belum terkirim ke Kafka" }
+        generated_at: { type: string, format: date-time }
 
     OrderStatus:
       type: string
-      enum: [ACCEPTED, REJECTED, PREPARING, READY, PICKED_UP]
+      description: FAILED = command invalid / retry habis (dibuat worker, bukan operator)
+      enum: [ACCEPTED, REJECTED, PREPARING, READY, PICKED_UP, FAILED]
 
     StatusUpdate:
       type: object
@@ -81,7 +123,63 @@ components:
         message: { type: string }
         correlation_id: { type: string, nullable: true }
 
+    LoginRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username: { type: string, maxLength: 50, example: "operator" }
+        password: { type: string, maxLength: 200 }
+
+    LoginResponse:
+      type: object
+      required: [access_token, token_type, expires_at, username, role]
+      properties:
+        access_token: { type: string, description: "Dipakai sebagai Authorization Bearer untuk /v1/operator/*" }
+        token_type: { type: string, const: bearer }
+        expires_at: { type: string, format: date-time, description: "Sesi berlaku 8 jam" }
+        username: { type: string }
+        role: { type: string, enum: [OPERATOR] }
+
 paths:
+  /v1/auth/login:
+    post:
+      summary: Login operator dapur (UI B)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LoginRequest" }
+      responses:
+        "200":
+          description: Login berhasil
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LoginResponse" }
+        "401": { description: Username atau password salah, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  /v1/auth/logout:
+    post:
+      summary: Hapus sesi (token tidak berlaku lagi)
+      security: [{ OperatorBearer: [] }]
+      responses:
+        "204": { description: Logout berhasil }
+
+  /v1/auth/me:
+    get:
+      summary: Identitas pemilik token
+      security: [{ OperatorBearer: [] }]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  username: { type: string }
+                  role: { type: string, enum: [OPERATOR] }
+        "401": { description: Belum login / token salah / kedaluwarsa }
+
   /v1/menu:
     get:
       summary: Daftar menu (dipanggil Backend A)
@@ -124,6 +222,38 @@ paths:
               schema:
                 type: array
                 items: { $ref: "#/components/schemas/KitchenOrder" }
+        "401": { description: Belum login }
+        "403": { description: Bukan peran operator }
+
+  /v1/operator/orders/{transaction_id}:
+    get:
+      summary: Detail pesanan + timeline event
+      security: [{ OperatorBearer: [] }]
+      parameters:
+        - in: path
+          name: transaction_id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KitchenOrderDetail" }
+        "401": { description: Belum login }
+        "403": { description: Bukan peran operator }
+        "404": { description: Pesanan tidak ditemukan }
+
+  /v1/operator/summary:
+    get:
+      summary: Ringkasan operasional (jumlah per status, stok menipis, outbox tertunda)
+      security: [{ OperatorBearer: [] }]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Summary" }
         "401": { description: Belum login }
         "403": { description: Bukan peran operator }
 

@@ -1,0 +1,138 @@
+# Final Project EAI — Kelompok 1 (Pemesanan Kantin <-> Dapur Kantin)
+# Semua port dipublikasikan hanya ke loopback (127.0.0.1).
+# Antar-container memakai nama service Compose (rabbitmq, kafka, app-b), bukan localhost.
+
+name: kantin
+
+services:
+  rabbitmq:
+    image: rabbitmq:4.1.4-management
+    hostname: rabbitmq # nama node tetap -> data di volume tetap terbaca setelah recreate
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?isi RABBITMQ_USER di .env}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?isi RABBITMQ_PASSWORD di .env}
+    ports:
+      - "127.0.0.1:15672:15672" # Management UI
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 20s
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+    restart: unless-stopped
+
+  kafka:
+    image: apache/kafka:3.9.1
+    hostname: kafka
+    environment:
+      # KRaft single-node (tanpa ZooKeeper)
+      CLUSTER_ID: "MkU3OEVBNTcwNTJENDM2Qk"
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false" # topic dibuat eksplisit oleh kafka-init
+      KAFKA_HEAP_OPTS: "-Xms256m -Xmx512m"
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+      interval: 15s
+      timeout: 15s
+      retries: 10
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+    restart: unless-stopped
+
+  # Sekali jalan: membuat topic sesuai contracts/contract-api.md §3, lalu selesai.
+  kafka-init:
+    image: apache/kafka:3.9.1
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - >
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092
+        --create --if-not-exists
+        --topic order.status.changed
+        --partitions 3 --replication-factor 1
+        --config retention.ms=604800000
+        && /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092
+        --describe --topic order.status.changed
+    restart: "no"
+
+  app-b:
+    build:
+      context: .
+      dockerfile: app-b/Dockerfile
+    environment:
+      DB_PATH: /data/dapur.db
+      RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672/
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      KAFKA_TOPIC_STATUS: order.status.changed
+      SERVICE_TOKEN: ${SERVICE_TOKEN:?isi SERVICE_TOKEN di .env}
+      OPERATOR_USERNAME: ${OPERATOR_USERNAME:?isi OPERATOR_USERNAME di .env}
+      OPERATOR_PASSWORD: ${OPERATOR_PASSWORD:?isi OPERATOR_PASSWORD di .env}
+      GRPC_PORT: "50051"
+      GRPC_SIMULATED_DELAY_MS: ${GRPC_SIMULATED_DELAY_MS:-0}
+      WORKER_SIMULATE_TRANSIENT_ERROR: ${WORKER_SIMULATE_TRANSIENT_ERROR:-0}
+      TZ: Asia/Jakarta
+    ports:
+      - "127.0.0.1:8002:8002" # REST B (+ /docs)
+      - "127.0.0.1:50051:50051" # gRPC B (A memakai app-b:50051 di network Compose)
+    volumes:
+      - app-b-data:/data # database B terpisah dari database A
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+    healthcheck:
+      # Container dianggap sehat hanya jika /health/ready = 200 (DB + RabbitMQ + Kafka terhubung)
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8002/health/ready', timeout=3).status == 200 else 1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+    restart: unless-stopped
+
+  # UI B: HTML+JS statis via nginx; /api/* diteruskan ke app-b (tanpa CORS).
+  web-b:
+    build:
+      context: ./web-b
+    ports:
+      - "127.0.0.1:3001:80"
+    depends_on:
+      - app-b # tanpa syarat healthy: UI tetap tampil dan menunjukkan error jika B belum siap
+    deploy:
+      resources:
+        limits:
+          memory: 64m
+    restart: unless-stopped
+
+volumes:
+  rabbitmq-data:
+  kafka-data:
+  app-b-data:
