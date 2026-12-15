@@ -73,6 +73,13 @@ CREATE TABLE IF NOT EXISTS outbox_event (
 );
 CREATE INDEX IF NOT EXISTS ix_outbox_event_pending ON outbox_event (status, created_at);
 
+-- Pengaturan runtime yang harus bertahan saat restart (mis. worker PAUSED)
+CREATE TABLE IF NOT EXISTS app_setting (
+    key         TEXT PRIMARY KEY,
+    value       TEXT NOT NULL,
+    updated_at  TEXT NOT NULL
+);
+
 -- Akun operator B (login sederhana)
 CREATE TABLE IF NOT EXISTS users (
     username       TEXT PRIMARY KEY,
@@ -118,6 +125,27 @@ def transaction(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
         raise
     else:
         conn.execute("COMMIT")
+
+
+def get_setting(db_path: str, key: str, default: str) -> str:
+    conn = connect(db_path)
+    try:
+        row = conn.execute("SELECT value FROM app_setting WHERE key = ?", (key,)).fetchone()
+    finally:
+        conn.close()
+    return row["value"] if row else default
+
+
+def set_setting(db_path: str, key: str, value: str) -> None:
+    conn = connect(db_path)
+    try:
+        conn.execute(
+            "INSERT INTO app_setting (key, value, updated_at) VALUES (?, ?, ?)"
+            " ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+            (key, value, now_iso()),
+        )
+    finally:
+        conn.close()
 
 
 def init_db(db_path: str) -> None:

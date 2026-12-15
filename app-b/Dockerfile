@@ -16,7 +16,7 @@ COPY app-b/app ./app
 
 # Generate stub gRPC dari kontrak (sumber kebenaran: contracts/kantin.proto).
 # -Iapp/pb=... membuat import hasil generate berbentuk `from app.pb import kantin_pb2`.
-COPY contracts/kantin.proto /contracts/kantin.proto
+COPY contracts /contracts
 RUN mkdir -p app/pb && touch app/pb/__init__.py \
     && python -m grpc_tools.protoc -Iapp/pb=/contracts \
        --python_out=. --grpc_python_out=. /contracts/kantin.proto

@@ -11,6 +11,7 @@ import logging
 import sqlite3
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from typing import Awaitable, Callable
 
 import aio_pika
 import grpc
@@ -39,6 +40,7 @@ class HealthState:
             "rabbitmq": ComponentStatus(),
             "kafka": ComponentStatus(),
             "grpc": ComponentStatus(),
+            "worker": ComponentStatus(),
         }
     )
 
@@ -110,8 +112,11 @@ PROBES = {
 }
 
 
-async def run_checks(state: HealthState, settings: Settings) -> None:
-    for name, probe in PROBES.items():
+Probe = Callable[[Settings], Awaitable[str]]
+
+
+async def run_checks(state: HealthState, settings: Settings, extra: dict[str, Probe] | None = None) -> None:
+    for name, probe in {**PROBES, **(extra or {})}.items():
         comp = state.components[name]
         was_ok = comp.ok
         try:
@@ -126,7 +131,7 @@ async def run_checks(state: HealthState, settings: Settings) -> None:
             log.info("health component=%s ok=%s detail=%s", name, comp.ok, comp.detail)
 
 
-async def monitor(state: HealthState, settings: Settings) -> None:
+async def monitor(state: HealthState, settings: Settings, extra: dict[str, Probe] | None = None) -> None:
     while True:
-        await run_checks(state, settings)
+        await run_checks(state, settings, extra)
         await asyncio.sleep(CHECK_INTERVAL_S)

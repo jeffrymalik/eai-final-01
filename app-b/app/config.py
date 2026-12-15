@@ -22,10 +22,14 @@ class Settings:
     operator_password: str
     grpc_port: int = 50051
     grpc_simulated_delay_ms: int = 0
+    contracts_dir: str = "/contracts"
+    worker_simulate_transient_error: bool = False
 
 
 def load_settings() -> Settings:
     return Settings(
+        contracts_dir=os.environ.get("CONTRACTS_DIR", "/contracts"),
+        worker_simulate_transient_error=os.environ.get("WORKER_SIMULATE_TRANSIENT_ERROR", "0") == "1",
         grpc_port=int(os.environ.get("GRPC_PORT", "50051")),
         grpc_simulated_delay_ms=int(os.environ.get("GRPC_SIMULATED_DELAY_MS", "0")),
         operator_username=_require("OPERATOR_USERNAME"),
