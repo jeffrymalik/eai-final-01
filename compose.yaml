@@ -118,6 +118,20 @@ services:
           memory: 256m
     restart: unless-stopped
 
+  # UI B: HTML+JS statis via nginx; /api/* diteruskan ke app-b (tanpa CORS).
+  web-b:
+    build:
+      context: ./web-b
+    ports:
+      - "127.0.0.1:3001:80"
+    depends_on:
+      - app-b # tanpa syarat healthy: UI tetap tampil dan menunjukkan error jika B belum siap
+    deploy:
+      resources:
+        limits:
+          memory: 64m
+    restart: unless-stopped
+
 volumes:
   rabbitmq-data:
   kafka-data:
