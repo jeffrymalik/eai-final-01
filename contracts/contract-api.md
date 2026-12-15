@@ -44,7 +44,7 @@ Properti pesan AMQP: `message_id` = `message_id` di body, `content_type = applic
 5. Porsi habis **bukan** error sementara → event `REJECTED` dengan `reason=INSUFFICIENT_PORTIONS`, tanpa retry.
 
 ### Pemulihan manual queue gagal
-Operator membaca pesan di RabbitMQ Management (`http://localhost:15672`), memperbaiki penyebab, lalu memindahkan pesan kembali ke `dapur.prepare-order` (shovel/"move messages" atau script `scripts/requeue_failed.py`). Prosedurnya ditulis di `docs/operations.md`.
+Operator membaca pesan di RabbitMQ Management (`http://localhost:15672`), memperbaiki penyebab, lalu memindahkan pesan kembali ke `dapur.prepare-order` (script `docker compose exec app-b python -m app.requeue_failed --move <message_id>`: publish ulang dengan confirm, baru ACK di queue gagal). Prosedurnya ditulis di `docs/operations.md`.
 
 ## 3. Kafka
 
