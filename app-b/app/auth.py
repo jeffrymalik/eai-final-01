@@ -8,18 +8,21 @@
 
 import hashlib
 import hmac
+import logging
 import secrets
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Header, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 
 from .db import transaction
 from .deps import get_conn
 from .errors import ApiError
+
+log = logging.getLogger("app_b.auth")
 
 SESSION_TTL = timedelta(hours=8)
 _SCRYPT = {"n": 2**14, "r": 8, "p": 1, "dklen": 32}
@@ -113,6 +116,22 @@ def require_operator(user: CurrentUser = Depends(current_user)) -> CurrentUser:
     if user.role != "OPERATOR":
         raise ApiError(403, "FORBIDDEN", "Tindakan ini hanya untuk operator dapur")
     return user
+
+
+# ---------- identitas layanan (A -> B) ----------
+
+def check_service_token(provided: str | None, expected: str) -> bool:
+    """Bandingkan waktu-konstan. Dipakai REST (header) dan gRPC (metadata)."""
+    return bool(provided) and hmac.compare_digest(provided.encode(), expected.encode())
+
+
+def require_service(
+    request: Request,
+    x_service_token: str | None = Header(default=None, include_in_schema=False),
+) -> None:
+    if not check_service_token(x_service_token, request.app.state.settings.service_token):
+        log.warning("service token ditolak path=%s ada_header=%s", request.url.path, x_service_token is not None)
+        raise ApiError(401, "INVALID_SERVICE_TOKEN", "Header X-Service-Token tidak ada atau salah")
 
 
 # ---------- endpoint ----------

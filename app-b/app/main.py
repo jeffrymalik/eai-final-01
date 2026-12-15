@@ -12,16 +12,14 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 
-from . import auth
+from . import auth, menu
 from .config import load_settings
+from .correlation import install_correlation_middleware, setup_logging
 from .errors import install_error_handlers
 from .health import HealthState, monitor
 from .seed import seed
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s %(levelname)s %(name)s %(message)s",
-)
+setup_logging()
 log = logging.getLogger("app_b")
 
 
@@ -50,7 +48,9 @@ app = FastAPI(
     lifespan=lifespan,
 )
 install_error_handlers(app)
+install_correlation_middleware(app)
 app.include_router(auth.router)
+app.include_router(menu.router)
 
 
 @app.get("/health/live", tags=["health"])
