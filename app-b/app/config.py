@@ -18,10 +18,14 @@ class Settings:
     kafka_bootstrap_servers: str
     kafka_topic_status: str
     service_token: str
+    operator_username: str
+    operator_password: str
 
 
 def load_settings() -> Settings:
     return Settings(
+        operator_username=_require("OPERATOR_USERNAME"),
+        operator_password=_require("OPERATOR_PASSWORD"),
         db_path=os.environ.get("DB_PATH", "/data/dapur.db"),
         rabbitmq_url=_require("RABBITMQ_URL"),
         kafka_bootstrap_servers=os.environ.get("KAFKA_BOOTSTRAP_SERVERS", "kafka:9092"),

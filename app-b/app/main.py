@@ -1,7 +1,6 @@
 """Aplikasi B — Dapur Kantin.
 
-Langkah 0 (pilot): kerangka FastAPI + health check yang memeriksa DB, RabbitMQ, dan Kafka.
-Endpoint bisnis (menu, operator, worker) menyusul di langkah berikutnya.
+Startup: buat skema DB + seed data sintetis (idempoten), lalu jalankan health monitor.
 """
 
 import asyncio
@@ -13,8 +12,11 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 
+from . import auth
 from .config import load_settings
+from .errors import install_error_handlers
 from .health import HealthState, monitor
+from .seed import seed
 
 logging.basicConfig(
     level=logging.INFO,
@@ -27,6 +29,7 @@ log = logging.getLogger("app_b")
 async def lifespan(app: FastAPI):
     settings = load_settings()
     Path(settings.db_path).parent.mkdir(parents=True, exist_ok=True)
+    await asyncio.to_thread(seed, settings.db_path, settings.operator_username, settings.operator_password)
 
     app.state.settings = settings
     app.state.health = HealthState()
@@ -46,6 +49,8 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
+install_error_handlers(app)
+app.include_router(auth.router)
 
 
 @app.get("/health/live", tags=["health"])
