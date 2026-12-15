@@ -7,5 +7,8 @@ dist/
 *.db
 *.sqlite3
 
+# backup database lokal (lihat docs/operations.md)
+backup/
+
 # stub gRPC hasil generate dari contracts/kantin.proto
 app-b/app/pb/
