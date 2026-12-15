@@ -81,7 +81,63 @@ components:
         message: { type: string }
         correlation_id: { type: string, nullable: true }
 
+    LoginRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username: { type: string, maxLength: 50, example: "operator" }
+        password: { type: string, maxLength: 200 }
+
+    LoginResponse:
+      type: object
+      required: [access_token, token_type, expires_at, username, role]
+      properties:
+        access_token: { type: string, description: "Dipakai sebagai Authorization Bearer untuk /v1/operator/*" }
+        token_type: { type: string, const: bearer }
+        expires_at: { type: string, format: date-time, description: "Sesi berlaku 8 jam" }
+        username: { type: string }
+        role: { type: string, enum: [OPERATOR] }
+
 paths:
+  /v1/auth/login:
+    post:
+      summary: Login operator dapur (UI B)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LoginRequest" }
+      responses:
+        "200":
+          description: Login berhasil
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LoginResponse" }
+        "401": { description: Username atau password salah, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  /v1/auth/logout:
+    post:
+      summary: Hapus sesi (token tidak berlaku lagi)
+      security: [{ OperatorBearer: [] }]
+      responses:
+        "204": { description: Logout berhasil }
+
+  /v1/auth/me:
+    get:
+      summary: Identitas pemilik token
+      security: [{ OperatorBearer: [] }]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  username: { type: string }
+                  role: { type: string, enum: [OPERATOR] }
+        "401": { description: Belum login / token salah / kedaluwarsa }
+
   /v1/menu:
     get:
       summary: Daftar menu (dipanggil Backend A)
