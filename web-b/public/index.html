@@ -4,20 +4,31 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Dapur Kantin — Operator</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@500;700&family=Fira+Sans:wght@400;500;600;700&display=swap">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header class="topbar">
-    <div class="brand">Dapur Kantin <span class="muted">· Operator</span></div>
+    <a class="brand" href="#/" aria-label="Dapur Kantin, ke papan antrean">
+      <svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
+        <rect width="32" height="32" rx="8" fill="#22c55e"/>
+        <path d="M9 13a7 7 0 0 1 14 0v1H9z" fill="#0f172a"/>
+        <rect x="8" y="16" width="16" height="3" rx="1.5" fill="#0f172a"/>
+        <path d="M11 21h10v4H11z" fill="#0f172a"/>
+      </svg>
+      <span class="brand-name">Dapur<span class="brand-sub">Operator</span></span>
+    </a>
     <div id="topbar-right" class="topbar-right"></div>
   </header>
 
   <!-- Banner error koneksi/API: ditampilkan apa adanya, tidak pernah "sukses palsu" -->
-  <div id="banner" class="banner" hidden></div>
+  <div id="banner" class="banner" role="alert" hidden></div>
 
   <main id="app"></main>
 
-  <div id="toast" class="toast" hidden></div>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
   <script src="app.js"></script>
 </body>

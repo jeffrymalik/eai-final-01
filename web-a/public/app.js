@@ -5,7 +5,7 @@
  *   #/login          login mahasiswa
  *   #/               katalog menu + keranjang (form pesanan)
  *   #/orders         daftar pesanan saya
- *   #/orders/<id>    detail pesanan + timeline status
+ *   #/orders/<id>    detail pesanan + progres + timeline status
  *
  * Semua panggilan lewat /api (diteruskan nginx ke app-a). Browser tidak pernah memanggil B,
  * RabbitMQ, atau Kafka. Status dibaca dari backend A dengan polling setiap POLL_MS.
@@ -27,9 +27,9 @@ const STATUS_LABEL = {
 };
 const STATUS_HINT = {
   PENDING: "Pesanan sudah tersimpan dan sedang dikirim ke antrean dapur. Belum diterima dapur.",
-  ACCEPTED: "Dapur sudah menerima pesanan Anda.",
-  PREPARING: "Pesanan sedang dimasak.",
-  READY: "Silakan ambil pesanan di kantin.",
+  ACCEPTED: "Dapur sudah menerima pesanan Anda. Tunggu sebentar, pesanan akan segera dimasak.",
+  PREPARING: "Pesanan Anda sedang dimasak.",
+  READY: "Pesanan sudah siap. Silakan ambil di kantin dengan menyebutkan nomor antrean.",
   PICKED_UP: "Pesanan sudah diambil. Selamat makan!",
   REJECTED: "Dapur menolak pesanan ini. Tidak ada pembayaran yang diproses.",
   FAILED: "Dapur gagal memproses pesanan ini. Silakan pesan ulang atau hubungi kantin.",
@@ -44,6 +44,26 @@ const REASON_LABEL = {
 };
 const CATEGORY_LABEL = { MAKANAN: "Makanan", MINUMAN: "Minuman", CEMILAN: "Cemilan" };
 const FINAL = new Set(["PICKED_UP", "REJECTED", "FAILED"]);
+// Urutan langkah yang dilihat mahasiswa pada pelacak pesanan
+const STEPS = ["PENDING", "ACCEPTED", "PREPARING", "READY", "PICKED_UP"];
+const STEP_LABEL = { PENDING: "Dikirim", ACCEPTED: "Diterima", PREPARING: "Dimasak", READY: "Siap", PICKED_UP: "Diambil" };
+
+// Ikon SVG (gaya garis, satu set) — dekoratif, selalu didampingi teks
+const ICON = {
+  MAKANAN: '<path d="M4 11h16a8 8 0 0 1-16 0z"/><path d="M8 7c0-1.5 1.5-1.5 1.5-3M12 7c0-1.5 1.5-1.5 1.5-3M16 7c0-1.5 1.5-1.5 1.5-3"/>',
+  MINUMAN: '<path d="M6 4h12l-1.5 16h-9z"/><path d="M6.5 9h11"/><path d="M14 4l2-2"/>',
+  CEMILAN: '<circle cx="12" cy="12" r="8"/><circle cx="9" cy="10" r="1"/><circle cx="14" cy="9" r="1"/><circle cx="13" cy="14" r="1"/><circle cx="9.5" cy="14.5" r="1"/>',
+  ALL: '<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>',
+  cart: '<path d="M3 4h2l2.4 11.2a1.5 1.5 0 0 0 1.5 1.2h8.6a1.5 1.5 0 0 0 1.5-1.1L21 8H6.2"/><circle cx="9.5" cy="20" r="1.3"/><circle cx="17.5" cy="20" r="1.3"/>',
+  receipt: '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/>',
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  x: '<path d="M6 6l12 12M18 6L6 18"/>',
+  back: '<path d="M15 5l-7 7 7 7"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8v.01"/>',
+};
+function icon(name, cls = "ic") {
+  return `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICON[name] || ""}</svg>`;
+}
 
 const state = {
   token: sessionStorage.getItem("a_token"),
@@ -72,13 +92,13 @@ function esc(value) {
 function dateTime(iso) {
   if (!iso) return "-";
   const d = new Date(iso);
-  return isNaN(d) ? esc(iso) : d.toLocaleString("id-ID", { hour12: false, dateStyle: "short", timeStyle: "medium" });
+  return isNaN(d) ? esc(iso) : d.toLocaleString("id-ID", { hour12: false, dateStyle: "medium", timeStyle: "short" });
 }
 
 function time(iso) {
   if (!iso) return "-";
   const d = new Date(iso);
-  return isNaN(d) ? esc(iso) : d.toLocaleTimeString("id-ID", { hour12: false });
+  return isNaN(d) ? esc(iso) : d.toLocaleTimeString("id-ID", { hour12: false, hour: "2-digit", minute: "2-digit" });
 }
 
 function rupiah(n) {
@@ -188,6 +208,10 @@ function logout(message) {
   if (message) toast(message, "warn");
 }
 
+function cartCount() {
+  return Object.values(state.cart).reduce((a, b) => a + b, 0);
+}
+
 function renderChrome(route) {
   const nav = document.getElementById("nav");
   const right = document.getElementById("topbar-right");
@@ -196,35 +220,59 @@ function renderChrome(route) {
     right.innerHTML = "";
     return;
   }
-  const count = Object.values(state.cart).reduce((a, b) => a + b, 0);
+  const count = cartCount();
   nav.innerHTML = `
-    <a href="#/" class="${route === "menu" ? "on" : ""}">Menu${count ? ` (${count})` : ""}</a>
-    <a href="#/orders" class="${route === "orders" ? "on" : ""}">Pesanan saya</a>`;
+    <a href="#/" class="${route === "menu" ? "on" : ""}" ${route === "menu" ? 'aria-current="page"' : ""}>
+      ${icon("ALL")}<span>Menu</span>${count ? `<span class="pill" aria-label="${count} item di keranjang">${count}</span>` : ""}</a>
+    <a href="#/orders" class="${route === "orders" ? "on" : ""}" ${route === "orders" ? 'aria-current="page"' : ""}>
+      ${icon("receipt")}<span>Pesanan saya</span></a>`;
   right.innerHTML = `
-    <span class="muted">${esc(state.name)}</span>
+    <span class="who" title="${esc(state.name)}">${esc(state.name)}</span>
     <button class="btn btn-ghost" id="btn-logout">Keluar</button>`;
   document.getElementById("btn-logout").onclick = () => logout("Anda sudah keluar.");
 }
 
 function renderLogin() {
+  const steps = [
+    ["ALL", "Pilih menu", "Lihat menu hari ini dan sisa porsinya."],
+    ["cart", "Pesan", "Ketersediaan dicek langsung ke dapur."],
+    ["check", "Ambil", "Ambil saat status berubah menjadi Siap diambil."],
+  ];
   $app.innerHTML = `
-    <section class="card login">
-      <h1>Masuk mahasiswa</h1>
-      <form id="login-form">
-        <label>Username <input name="username" autocomplete="username" required maxlength="50"></label>
-        <label>Password <input name="password" type="password" autocomplete="current-password" required maxlength="200"></label>
-        <p id="login-error" class="error" hidden></p>
-        <button class="btn btn-primary" type="submit">Masuk</button>
-      </form>
-    </section>`;
+    <div class="login-wrap">
+      <section class="login-hero">
+        <h1>Pesan makan siang tanpa antre</h1>
+        <p class="lead">Pilih menu, kirim pesanan, lalu pantau statusnya sampai siap diambil.</p>
+        <ol class="how">${steps.map(([ic, t, d]) => `
+          <li>${icon(ic)}<div><b>${t}</b><span>${d}</span></div></li>`).join("")}
+        </ol>
+      </section>
+      <section class="card login">
+        <h2>Masuk mahasiswa</h2>
+        <form id="login-form" novalidate>
+          <label for="username">Username</label>
+          <input id="username" name="username" autocomplete="username" required maxlength="50">
+          <label for="password">Password</label>
+          <input id="password" name="password" type="password" autocomplete="current-password" required maxlength="200">
+          <p id="login-error" class="error" role="alert" hidden></p>
+          <button class="btn btn-primary btn-block" type="submit">Masuk</button>
+        </form>
+      </section>
+    </div>`;
   const form = document.getElementById("login-form");
   form.username.focus();
   form.onsubmit = async (ev) => {
     ev.preventDefault();
     const errEl = document.getElementById("login-error");
     errEl.hidden = true;
+    if (!form.username.value.trim() || !form.password.value) {
+      errEl.textContent = "Username dan password wajib diisi.";
+      errEl.hidden = false;
+      return;
+    }
     const btn = form.querySelector("button");
     btn.disabled = true;
+    btn.textContent = "Memeriksa...";
     try {
       const res = await api("/v1/auth/login", {
         method: "POST",
@@ -239,6 +287,7 @@ function renderLogin() {
       errEl.textContent = err.message;
       errEl.hidden = false;
       btn.disabled = false;
+      btn.textContent = "Masuk";
     }
   };
 }
@@ -272,81 +321,98 @@ async function loadMenu() {
   if (currentRoute().name === "menu") renderMenuView();
 }
 
+function stockText(m) {
+  if (m.portions_left <= 0) return `<span class="stock stock-out">${icon("x", "ic ic-sm")}Habis</span>`;
+  if (m.portions_left <= 5) return `<span class="stock stock-low">Sisa ${m.portions_left} porsi</span>`;
+  return `<span class="stock">Sisa ${m.portions_left} porsi</span>`;
+}
+
 function menuCard(m) {
   const inCart = state.cart[m.menu_id] || 0;
   const soldOut = m.portions_left <= 0;
   const control = soldOut
-    ? `<span class="small danger">Habis</span>`
+    ? `<button class="btn btn-light btn-block" disabled>Habis</button>`
     : inCart
-      ? `<span class="qty">
-           <button data-qty="${esc(m.menu_id)}" data-d="-1" aria-label="kurangi">−</button>
-           <b>${inCart}</b>
-           <button data-qty="${esc(m.menu_id)}" data-d="1" aria-label="tambah" ${inCart >= Math.min(10, m.portions_left) ? "disabled" : ""}>+</button>
-         </span>`
-      : `<button class="btn btn-primary btn-sm" data-qty="${esc(m.menu_id)}" data-d="1">Tambah</button>`;
+      ? `<div class="qty" role="group" aria-label="Jumlah ${esc(m.name)}">
+           <button data-qty="${esc(m.menu_id)}" data-d="-1" aria-label="Kurangi ${esc(m.name)}">−</button>
+           <b aria-live="polite">${inCart}</b>
+           <button data-qty="${esc(m.menu_id)}" data-d="1" aria-label="Tambah ${esc(m.name)}" ${inCart >= Math.min(10, m.portions_left) ? "disabled" : ""}>+</button>
+         </div>`
+      : `<button class="btn btn-primary btn-block" data-qty="${esc(m.menu_id)}" data-d="1">Tambah</button>`;
   return `
-    <div class="menu-item ${soldOut ? "soldout" : ""}">
-      <span class="cat">${esc(CATEGORY_LABEL[m.category] || m.category)} · ${esc(m.menu_id)}</span>
-      <span class="name">${esc(m.name)}</span>
-      <div class="row">
-        <span>${rupiah(m.price)}</span>
-        <span class="small muted">sisa ${m.portions_left}</span>
+    <article class="menu-item cat-${esc(m.category)} ${soldOut ? "soldout" : ""} ${inCart ? "picked" : ""}">
+      <div class="menu-art">${icon(m.category, "ic ic-art")}<span>${esc(CATEGORY_LABEL[m.category] || m.category)}</span></div>
+      <div class="menu-body">
+        <h3 class="name">${esc(m.name)}</h3>
+        <div class="row"><span class="price">${rupiah(m.price)}</span>${stockText(m)}</div>
+        ${control}
       </div>
-      <div class="row">${control}</div>
-    </div>`;
+    </article>`;
 }
 
 function renderMenuView() {
   const cats = [["ALL", "Semua"], ["MAKANAN", "Makanan"], ["MINUMAN", "Minuman"], ["CEMILAN", "Cemilan"]];
   let menuHtml;
   if (state.menu === null && !state.menuError) {
-    menuHtml = `<p class="empty">Memuat menu dari dapur...</p>`;
+    menuHtml = `<div class="menu-grid">${'<div class="menu-item skeleton"></div>'.repeat(6)}</div>`;
   } else if (state.menuError) {
     menuHtml = `
-      <p class="error">Menu tidak tersedia: ${esc(state.menuError.message)}
-        <span class="small muted">(${esc(state.menuError.code)}${state.menuError.correlationId ? `, correlation_id ${esc(state.menuError.correlationId)}` : ""})</span></p>
-      <button class="btn btn-light" id="btn-reload">Coba lagi</button>`;
+      <div class="state state-error">
+        ${icon("info", "ic ic-lg")}
+        <h3>Menu tidak tersedia</h3>
+        <p>${esc(state.menuError.message)}</p>
+        <p class="small muted">${esc(state.menuError.code)}${state.menuError.correlationId ? ` · correlation_id ${esc(state.menuError.correlationId)}` : ""}</p>
+        <button class="btn btn-light" id="btn-reload">Coba lagi</button>
+      </div>`;
   } else {
     const shown = state.menu.filter((m) => state.category === "ALL" || m.category === state.category);
     menuHtml = shown.length ? `<div class="menu-grid">${shown.map(menuCard).join("")}</div>`
-      : `<p class="empty">Tidak ada menu.</p>`;
+      : `<div class="state"><p>Tidak ada menu di kategori ini.</p></div>`;
   }
 
   const byId = new Map((state.menu || []).map((m) => [m.menu_id, m]));
   const lines = Object.entries(state.cart).map(([id, qty]) => ({ id, qty, m: byId.get(id) }));
   const total = lines.reduce((s, l) => s + (l.m ? l.m.price * l.qty : 0), 0);
+  const count = cartCount();
   const cartHtml = lines.length
-    ? lines.map((l) => `
-        <div class="cart-line">
-          <span>${esc(l.m ? l.m.name : l.id)} <span class="muted small">×${l.qty}</span></span>
-          <span>${l.m ? rupiah(l.m.price * l.qty) : "-"}</span>
-        </div>`).join("")
-    : `<p class="empty">Keranjang kosong. Pilih menu di sebelah kiri.</p>`;
+    ? `<ul class="cart-lines">${lines.map((l) => `
+        <li>
+          <span class="cart-name">${esc(l.m ? l.m.name : l.id)}</span>
+          <span class="cart-qty">×${l.qty}</span>
+          <span class="cart-price">${l.m ? rupiah(l.m.price * l.qty) : "-"}</span>
+        </li>`).join("")}</ul>
+       <div class="cart-total"><span>Total</span><span>${rupiah(total)}</span></div>`
+    : `<div class="cart-empty">${icon("cart", "ic ic-lg")}<p>Keranjang masih kosong.<br>Tekan <b>Tambah</b> pada menu.</p></div>`;
 
   $app.innerHTML = `
+    <div class="page-head">
+      <div>
+        <h1>Menu hari ini</h1>
+        <p class="muted">Halo, ${esc(state.name || "")}. Pilih menu lalu tekan <b>Pesan</b>.</p>
+      </div>
+    </div>
     <div class="grid">
-      <section class="card">
-        <div class="card-head">
-          <h2>Menu hari ini</h2>
-          <div class="tabs">${cats.map(([k, v]) => `<button class="tab ${state.category === k ? "tab-on" : ""}" data-cat="${k}">${v}</button>`).join("")}</div>
+      <section aria-label="Daftar menu">
+        <div class="tabs" role="tablist" aria-label="Kategori menu">${cats.map(([k, v]) => `
+          <button class="tab ${state.category === k ? "tab-on" : ""}" role="tab" aria-selected="${state.category === k}" data-cat="${k}">
+            ${icon(k)}<span>${v}</span></button>`).join("")}
         </div>
         ${menuHtml}
       </section>
-      <aside class="col-side">
-        <section class="card">
-          <h2>Keranjang</h2>
+      <aside class="cart-col">
+        <section class="card cart" id="cart" aria-labelledby="cart-title">
+          <h2 id="cart-title">${icon("cart")} Keranjang ${count ? `<span class="pill">${count}</span>` : ""}</h2>
           ${cartHtml}
-          ${lines.length ? `<div class="cart-total"><span>Total</span><span>${rupiah(total)}</span></div>` : ""}
-          <label class="small muted" for="note">Catatan untuk dapur (opsional)</label>
+          <label class="field-label" for="note">Catatan untuk dapur <span class="muted">(opsional)</span></label>
           <textarea id="note" maxlength="200" rows="2" placeholder="mis. tidak pedas">${esc(state.note)}</textarea>
-          <p id="order-error" class="error" hidden></p>
-          <button class="btn btn-primary btn-block" id="btn-order" ${!lines.length || state.submitting ? "disabled" : ""}>
-            ${state.submitting ? "Memeriksa ke dapur..." : "Pesan"}</button>
-          <div class="hint">Saat menekan <b>Pesan</b>, ketersediaan menu dicek ke dapur (gRPC). Status awal
-            pesanan adalah <b>Menunggu dapur</b> sampai dapur benar-benar menerimanya.</div>
+          <p id="order-error" class="error-box" role="alert" hidden></p>
+          <button class="btn btn-primary btn-block btn-lg" id="btn-order" ${!lines.length || state.submitting ? "disabled" : ""}>
+            ${state.submitting ? '<span class="spin" aria-hidden="true"></span> Memeriksa ke dapur...' : `Pesan${lines.length ? ` · ${rupiah(total)}` : ""}`}</button>
+          <p class="hint">${icon("info", "ic ic-sm")}<span>Setelah dipesan, status awal adalah <b>Menunggu dapur</b> sampai dapur benar-benar menerima pesanan Anda.</span></p>
         </section>
       </aside>
-    </div>`;
+    </div>
+    ${lines.length ? `<a class="cart-bar" href="#cart"><span>${icon("cart")} ${count} item</span><b>${rupiah(total)}</b><span>Lihat keranjang</span></a>` : ""}`;
 
   $app.querySelectorAll("[data-cat]").forEach((b) => (b.onclick = () => { state.category = b.dataset.cat; renderMenuView(); }));
   $app.querySelectorAll("[data-qty]").forEach((b) => (b.onclick = () => {
@@ -357,6 +423,8 @@ function renderMenuView() {
   if (reload) reload.onclick = () => { state.menuError = null; state.menu = null; renderMenuView(); loadMenu(); };
   document.getElementById("note").oninput = (ev) => { state.note = ev.target.value; };
   document.getElementById("btn-order").onclick = submitOrder;
+  const bar = $app.querySelector(".cart-bar");
+  if (bar) bar.onclick = (ev) => { ev.preventDefault(); document.getElementById("cart").scrollIntoView({ behavior: "smooth" }); };
 }
 
 async function submitOrder() {
@@ -400,20 +468,34 @@ function showOrderError(err) {
   if (err.code === "MENU_UNAVAILABLE") {
     const bad = (err.details?.items || []).map((i) =>
       `<li>${esc(i.menu_id)}: ${reasonText(i.reason)}${i.portions_left != null ? ` (sisa ${i.portions_left})` : ""}</li>`).join("");
-    html = `Pesanan tidak dibuat. ${esc(err.message)}:<ul>${bad}</ul>`;
+    html = `<b>Pesanan tidak dibuat.</b> ${esc(err.message)}:<ul>${bad}</ul>`;
     loadMenu(); // segarkan sisa porsi
   } else if (err.code === "KITCHEN_TIMEOUT" || err.code === "KITCHEN_UNREACHABLE") {
-    html = `Pesanan <b>tidak</b> dibuat. ${esc(err.message)}.`;
+    html = `<b>Pesanan tidak dibuat.</b> ${esc(err.message)}.`;
   } else {
-    html = `Pesanan tidak dibuat. ${esc(err.message)}`;
+    html = `<b>Pesanan tidak dibuat.</b> ${esc(err.message)}`;
   }
-  if (err.correlationId) html += `<br><span class="small muted">correlation_id ${esc(err.correlationId)}</span>`;
+  if (err.correlationId) html += `<br><span class="small">correlation_id ${esc(err.correlationId)}</span>`;
   const el = document.getElementById("order-error");
   if (el) {
     el.innerHTML = html;
     el.hidden = false;
   }
   toast("Pesanan tidak dibuat", "error");
+}
+
+// ---------- progres status ----------
+
+function progress(o, compact = false) {
+  if (o.status === "REJECTED" || o.status === "FAILED") {
+    return `<div class="progress progress-stop ${compact ? "compact" : ""}">${icon("x", "ic ic-sm")}<span>${esc(STATUS_LABEL[o.status])}</span></div>`;
+  }
+  // status akhir "Sudah diambil" -> semua langkah selesai
+  const at = o.status === "PICKED_UP" ? STEPS.length : STEPS.indexOf(o.status);
+  return `<ol class="progress ${compact ? "compact" : ""}" aria-label="Progres pesanan: ${esc(STATUS_LABEL[o.status] || o.status)}">${STEPS.map((s, i) => `
+    <li class="${i < at ? "done" : i === at ? "now" : ""}" ${i === at ? 'aria-current="step"' : ""}>
+      <span class="dot">${i < at ? icon("check", "ic ic-xs") : ""}</span>${compact ? "" : `<span class="lbl">${STEP_LABEL[s]}</span>`}
+    </li>`).join("")}</ol>`;
 }
 
 // ---------- daftar pesanan ----------
@@ -426,28 +508,34 @@ async function renderOrders() {
   } catch (err) {
     if (err.status === 401) return;
     banner(`Daftar pesanan tidak dapat dimuat: ${err.message}`);
-    if (!$app.querySelector("table")) $app.innerHTML = `<section class="card"><h2>Pesanan saya</h2><p class="error">${esc(err.message)}</p></section>`;
+    if (!$app.querySelector(".order-list")) $app.innerHTML = `<div class="state state-error">${icon("info", "ic ic-lg")}<h3>Pesanan tidak dapat dimuat</h3><p>${esc(err.message)}</p></div>`;
     return;
   }
   if (currentRoute().name !== "orders") return;
-  const rows = orders.map((o) => `
-    <tr class="clickable" data-id="${esc(o.transaction_id)}">
-      <td class="q">${o.queue_number != null ? "#" + o.queue_number : "-"}</td>
-      <td>${badge(o.status)}${o.status_reason ? `<br><span class="reason">${reasonText(o.status_reason)}</span>` : ""}</td>
-      <td>${o.items.map((i) => `${esc(i.name)} ×${i.quantity}`).join("<br>")}</td>
-      <td>${rupiah(o.total_price)}</td>
-      <td class="small">${dateTime(o.created_at)}</td>
-    </tr>`).join("");
+  const active = orders.filter((o) => !FINAL.has(o.status)).length;
+  const cards = orders.map((o) => `
+    <li>
+      <a class="order-card st-${esc(o.status)}" href="#/orders/${esc(o.transaction_id)}">
+        <div class="oc-queue"><span>Antrean</span><b>${o.queue_number != null ? "#" + o.queue_number : "—"}</b></div>
+        <div class="oc-main">
+          <div class="oc-top">${badge(o.status)}<span class="small muted">${dateTime(o.created_at)}</span></div>
+          <p class="oc-items">${o.items.map((i) => `${esc(i.name)} ×${i.quantity}`).join(", ")}</p>
+          ${o.status_reason ? `<p class="reason">${reasonText(o.status_reason)}</p>` : ""}
+          ${progress(o, true)}
+        </div>
+        <div class="oc-total">${rupiah(o.total_price)}</div>
+      </a>
+    </li>`).join("");
   $app.innerHTML = `
-    <section class="card">
-      <div class="card-head"><h2>Pesanan saya</h2><span class="small muted">diperbarui otomatis tiap ${POLL_MS / 1000} detik</span></div>
-      ${orders.length ? `
-        <table>
-          <thead><tr><th>Antrean</th><th>Status</th><th>Item</th><th>Total</th><th>Dibuat</th></tr></thead>
-          <tbody>${rows}</tbody>
-        </table>` : `<p class="empty">Belum ada pesanan. <a href="#/">Pesan sekarang</a>.</p>`}
-    </section>`;
-  $app.querySelectorAll("tr[data-id]").forEach((tr) => (tr.onclick = () => (location.hash = `#/orders/${tr.dataset.id}`)));
+    <div class="page-head">
+      <div>
+        <h1>Pesanan saya</h1>
+        <p class="muted">${orders.length ? `${active} pesanan masih berjalan · diperbarui otomatis tiap ${POLL_MS / 1000} detik` : "Belum ada pesanan."}</p>
+      </div>
+      <a class="btn btn-light" href="#/">${icon("ALL")} Pesan lagi</a>
+    </div>
+    ${orders.length ? `<ul class="order-list">${cards}</ul>`
+      : `<div class="state">${icon("receipt", "ic ic-lg")}<h3>Belum ada pesanan</h3><p>Pesanan yang Anda buat akan muncul di sini.</p><a class="btn btn-primary" href="#/">Lihat menu</a></div>`}`;
 }
 
 // ---------- detail ----------
@@ -460,7 +548,7 @@ async function renderDetail(id) {
   } catch (err) {
     if (err.status === 401) return;
     if (err.status === 404 || err.status === 400) {
-      $app.innerHTML = `<section class="card"><a class="back" href="#/orders">← Pesanan saya</a><p class="error">Pesanan tidak ditemukan.</p></section>`;
+      $app.innerHTML = `<a class="back" href="#/orders">${icon("back", "ic ic-sm")} Pesanan saya</a><div class="state state-error"><h3>Pesanan tidak ditemukan</h3></div>`;
       stopPolling();
       return;
     }
@@ -477,43 +565,61 @@ async function renderDetail(id) {
 
   const timeline = o.timeline.slice().reverse().map((t) => `
     <li class="${t.ignored ? "tl-ignored" : ""}">
-      <div class="tl-head">${badge(t.status)} <span class="small muted">v${t.aggregate_version} · ${time(t.at)}</span></div>
+      <div class="tl-head">${badge(t.status)} <time class="small muted">${time(t.at)}</time></div>
       ${t.reason ? `<div class="reason">${reasonText(t.reason)}</div>` : ""}
-      ${t.ignored ? `<div class="small muted">diabaikan: versi lama, tidak menimpa status</div>` : ""}
-      ${t.version_gap ? `<div class="small warn">ada versi yang terlewat, status terbaru diterapkan</div>` : ""}
-      ${t.event_id ? `<div class="small muted">event_id <code>${esc(t.event_id)}</code></div>` : `<div class="small muted">dibuat di Aplikasi A</div>`}
+      ${t.ignored ? `<div class="small muted">Diabaikan: versi lama, tidak menimpa status.</div>` : ""}
+      ${t.version_gap ? `<div class="small warn">Ada versi yang terlewat, status terbaru diterapkan.</div>` : ""}
+      <div class="tl-tech small muted">v${t.aggregate_version} · ${t.event_id ? `event_id <code>${esc(t.event_id)}</code>` : "dibuat di Aplikasi A"}</div>
     </li>`).join("");
 
   $app.innerHTML = `
-    <a class="back" href="#/orders">← Pesanan saya</a>
+    <a class="back" href="#/orders">${icon("back", "ic ic-sm")} Pesanan saya</a>
+    <section class="hero st-${esc(o.status)}" aria-live="polite">
+      <div class="hero-queue">
+        <span>Nomor antrean</span>
+        <b>${o.queue_number != null ? "#" + o.queue_number : "—"}</b>
+      </div>
+      <div class="hero-main">
+        ${badge(o.status)}
+        <h1>${esc(STATUS_LABEL[o.status] || o.status)}</h1>
+        <p>${esc(STATUS_HINT[o.status] || "")}${o.status_reason ? ` <span class="reason">(${reasonText(o.status_reason)})</span>` : ""}</p>
+        ${o.estimated_ready_at && !FINAL.has(o.status) ? `<p class="eta">Perkiraan siap pukul <b>${time(o.estimated_ready_at)}</b></p>` : ""}
+      </div>
+      ${progress(o)}
+    </section>
     <div class="grid">
       <section class="card">
-        <div class="status-hero">
-          ${badge(o.status)}
-          ${o.queue_number != null ? `<span class="big">#${o.queue_number}</span><span class="muted">nomor antrean</span>` : ""}
-        </div>
-        <p>${esc(STATUS_HINT[o.status] || "")}${o.status_reason ? ` <span class="reason">(${reasonText(o.status_reason)})</span>` : ""}</p>
-        ${o.estimated_ready_at && !FINAL.has(o.status) ? `<p class="small">Perkiraan siap: <b>${time(o.estimated_ready_at)}</b></p>` : ""}
-        <h3>Item</h3>
-        <table class="items">
-          <tbody>${o.items.map((i) => `<tr><td>${esc(i.name)}</td><td>×${i.quantity}</td><td>${rupiah(i.unit_price * i.quantity)}</td></tr>`).join("")}</tbody>
-          <tfoot><tr><td><b>Total</b></td><td></td><td><b>${rupiah(o.total_price)}</b></td></tr></tfoot>
-        </table>
+        <h2>Rincian pesanan</h2>
+        <ul class="cart-lines">${o.items.map((i) => `
+          <li><span class="cart-name">${esc(i.name)}</span><span class="cart-qty">×${i.quantity}</span><span class="cart-price">${rupiah(i.unit_price * i.quantity)}</span></li>`).join("")}
+        </ul>
+        <div class="cart-total"><span>Total</span><span>${rupiah(o.total_price)}</span></div>
         ${o.note ? `<p class="note">Catatan: ${esc(o.note)}</p>` : ""}
-        <dl class="meta">
-          <dt>transaction_id</dt><dd><code>${esc(o.transaction_id)}</code></dd>
-          <dt>correlation_id</dt><dd><code>${esc(o.correlation_id)}</code></dd>
-          <dt>versi</dt><dd>v${o.aggregate_version}</dd>
-          <dt>command</dt><dd>${dispatchText}</dd>
-          <dt>dibuat</dt><dd>${dateTime(o.created_at)}</dd>
-        </dl>
+        <p class="small muted">Dipesan ${dateTime(o.created_at)}</p>
+        <details class="tech">
+          <summary>Info teknis</summary>
+          <dl class="meta">
+            <dt>transaction_id</dt><dd><code>${esc(o.transaction_id)}</code></dd>
+            <dt>correlation_id</dt><dd><code>${esc(o.correlation_id)}</code></dd>
+            <dt>versi</dt><dd>v${o.aggregate_version}</dd>
+            <dt>command</dt><dd>${dispatchText}</dd>
+          </dl>
+          <p class="small muted">Versi dan event_id tiap status ditampilkan di riwayat status.</p>
+        </details>
       </section>
       <aside class="card">
-        <h2>Timeline</h2>
-        <ul class="timeline">${timeline}</ul>
+        <h2>Riwayat status</h2>
+        <ul class="timeline ${state.techOpen ? "show-tech" : ""}">${timeline}</ul>
         <p class="small muted">${FINAL.has(o.status) ? "Status akhir." : `Diperbarui otomatis tiap ${POLL_MS / 1000} detik.`}</p>
       </aside>
     </div>`;
+  // pertahankan <details> tetap terbuka saat polling merender ulang
+  const det = $app.querySelector("details.tech");
+  det.open = state.techOpen === true;
+  det.ontoggle = () => {
+    state.techOpen = det.open;
+    $app.querySelector(".timeline").classList.toggle("show-tech", det.open);
+  };
   if (FINAL.has(o.status)) stopPolling();
 }
 
@@ -551,10 +657,12 @@ function route() {
     location.hash = "#/";
     return;
   }
+  document.body.dataset.view = r.name;
   renderChrome(r.name === "detail" ? "orders" : r.name);
+  window.scrollTo(0, 0);
   if (r.name === "login") renderLogin();
-  else if (r.name === "orders") { $app.innerHTML = `<p class="empty">Memuat...</p>`; poll(renderOrders); }
-  else if (r.name === "detail") { $app.innerHTML = `<p class="empty">Memuat...</p>`; poll(() => renderDetail(r.id)); }
+  else if (r.name === "orders") { $app.innerHTML = `<div class="state"><span class="spin" aria-hidden="true"></span> Memuat pesanan...</div>`; poll(renderOrders); }
+  else if (r.name === "detail") { $app.innerHTML = `<div class="state"><span class="spin" aria-hidden="true"></span> Memuat status...</div>`; poll(() => renderDetail(r.id)); }
   else { renderMenuView(); loadMenu(); }
 }
 
