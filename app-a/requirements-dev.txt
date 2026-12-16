@@ -1,0 +1,16 @@
+# Dependensi untuk menjalankan test A di host (tidak dipasang di image produksi).
+#   cd app-a
+#   py -m venv .venv
+#   .venv\Scripts\pip install -r requirements-dev.txt      (Windows)
+#   .venv/bin/pip install -r requirements-dev.txt          (macOS/Linux)
+-r requirements.txt
+
+pytest==9.2.0
+httpx2==2.18.1  # dipakai fastapi TestClient (pengganti httpx)
+httpcore==1.0.9
+certifi==2026.11.20
+iniconfig==2.3.1
+pluggy==1.7.0
+packaging==26.4
+Pygments==2.21.0
+colorama==0.4.6; sys_platform == "win32"

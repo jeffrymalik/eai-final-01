@@ -5,13 +5,13 @@ yang ditandai.
 
 | Komponen | URL dari host |
 |---|---|
+| UI A (mahasiswa) | http://localhost:3000 |
+| REST A + Swagger | http://localhost:8001/docs |
 | UI B (operator dapur) | http://localhost:3001 |
 | REST B + Swagger | http://localhost:8002/docs |
 | RabbitMQ Management | http://localhost:15672 (user/password dari `.env`) |
 | gRPC B | `localhost:50051` (dari container A: `app-b:50051`) |
 | Kafka | hanya di network Compose: `kafka:9092` |
-
-> Bagian yang ditandai **(A)** diisi oleh pemilik Aplikasi A.
 
 ---
 
@@ -36,6 +36,17 @@ menyebut komponennya. `docker compose ps` juga baru menampilkan `app-b (healthy)
 Broker yang lambat start ditangani otomatis (B mencoba menyambung ulang dengan jeda).
 
 Saat start pertama, B membuat skema dan seed data sintetis (22 menu, akun `operator`).
+
+Untuk A, cek juga:
+
+```powershell
+curl.exe -s http://localhost:8001/health/ready
+```
+
+A siap jika database, RabbitMQ, Kafka, dispatcher outbox, dan consumer Kafka A siap. Status B
+(`dependencies_info.app_b_rest` / `app_b_grpc`) hanya informasi: A sengaja tetap hidup saat B mati
+supaya UI A bisa menampilkan error yang jujur. Saat start pertama, A membuat akun demo
+`mahasiswa` (password dari `.env`) dan `mahasiswa2`..`mahasiswa10` (password sama).
 
 ## 2. Shutdown dan jeda worker
 
@@ -91,8 +102,21 @@ pengirim (A) atau kontrak harus diperbaiki dan command dikirim ulang.
 
 ## 4. Replay Kafka
 
-**(A)** Langkah replay consumer group `pemesanan-a-replay-<YYYYMMDD>` ke read model
-`order_timeline_replay` diisi pemilik Aplikasi A.
+Sisi A: replay memakai consumer group **baru** `pemesanan-a-replay-<YYYYMMDD>` yang membaca dari
+offset paling awal, lalu membangun read model `order_timeline_replay` dan `order_status_replay` di
+database demo terpisah (`/data/pemesanan-replay.db`). Group utama `pemesanan-a` dan database utama
+A tidak disentuh, dan tidak ada command `PrepareOrder` yang dikirim ulang.
+
+```powershell
+docker compose exec app-a python -m app.replay                   # group hari ini, baca seluruh riwayat
+docker compose exec app-a python -m app.replay --show            # status per pesanan hasil replay
+docker compose exec app-a python -m app.replay --show <transaction_id>
+docker compose exec app-a python -m app.replay --group-suffix 2  # group baru lagi -> baca dari awal lagi
+```
+
+Menjalankan ulang dengan group yang sama hanya membaca event baru (offset group sudah di-commit).
+Event yang terbaca dua kali tidak membuat baris ganda (`event_id` PRIMARY KEY), dan versi lama
+tidak menimpa status versi baru. Bandingkan hasil `--show` dengan UI A: statusnya harus sama.
 
 Sisi B: melihat seluruh riwayat topic tanpa consumer group (tidak commit offset, tidak mengubah
 apa pun) dan memvalidasi setiap event terhadap schema kontrak:
@@ -132,7 +156,28 @@ transaksi berjalan, dan catat di laporan jika dilakukan saat demo.
 
 ### Database A
 
-**(A)** diisi pemilik Aplikasi A.
+Sama seperti B, dengan container `app-a` dan file `/data/pemesanan.db`:
+
+```powershell
+docker compose exec app-a python -c "import sqlite3;s=sqlite3.connect('/data/pemesanan.db');d=sqlite3.connect('/data/backup.db');s.backup(d);d.close()"
+New-Item -ItemType Directory -Force backup | Out-Null
+docker compose cp app-a:/data/backup.db ./backup/pemesanan-YYYYMMDD-HHMM.db
+```
+
+Restore:
+
+```powershell
+docker compose stop app-a
+docker compose run --rm --no-deps -v "${PWD}/backup:/backup:ro" --entrypoint sh app-a -c "rm -f /data/pemesanan.db-wal /data/pemesanan.db-shm && cp /backup/pemesanan-YYYYMMDD-HHMM.db /data/pemesanan.db"
+docker compose start app-a
+```
+
+Perhatian: offset consumer group `pemesanan-a` disimpan di Kafka, bukan di database A. Setelah
+restore, event yang datang sesudah waktu backup tidak dibaca ulang otomatis. Jika perlu, setelah
+restore jalankan replay (§4) untuk membandingkan, atau reset offset group utama ke awal saat A
+berhenti (`kafka-consumer-groups.sh --group pemesanan-a --reset-offsets --to-earliest --execute`);
+dedup `event_id` dan version guard membuat pembacaan ulang aman. Outbox A yang masih `PENDING` di
+backup akan dikirim ulang dengan `message_id` yang sama, dan B mendeduplikasinya.
 
 ## 6. Rollback versi aplikasi
 
@@ -175,4 +220,15 @@ py -m venv .venv
 cd ..
 app-b\.venv\Scripts\python -m pytest tests/app_b -q                   # unit + contract (tanpa broker)
 app-b\.venv\Scripts\python -m pytest tests/app_b -q -m integration    # broker nyata, stack harus jalan
+```
+
+Test A dijalankan **terpisah** dari test B (keduanya memakai nama paket `app`):
+
+```powershell
+cd app-a
+py -m venv .venv
+.venv\Scripts\pip install -r requirements-dev.txt
+cd ..
+app-a\.venv\Scripts\python -m pytest tests/app_a -q                   # unit + contract (tanpa broker)
+app-a\.venv\Scripts\python -m pytest tests/app_a -q -m integration    # A <-> B lewat broker nyata
 ```
