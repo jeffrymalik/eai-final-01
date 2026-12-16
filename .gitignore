@@ -15,3 +15,7 @@ app-b/app/pb/
 
 # stub gRPC A (dibuat saat build image / test)
 app-a/app/pb/
+
+# file lokal: panduan PDF dari dosen dan setting editor
+panduan/
+.vscode/
