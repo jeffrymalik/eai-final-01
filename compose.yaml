@@ -118,6 +118,59 @@ services:
           memory: 256m
     restart: unless-stopped
 
+  app-a:
+    build:
+      context: .
+      dockerfile: app-a/Dockerfile
+    environment:
+      DB_PATH: /data/pemesanan.db
+      REPLAY_DB_PATH: /data/pemesanan-replay.db # read model demo replay, terpisah dari DB utama
+      RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672/
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      KAFKA_TOPIC_STATUS: order.status.changed
+      KAFKA_GROUP_ID: pemesanan-a
+      B_REST_URL: http://app-b:8002
+      B_GRPC_TARGET: app-b:50051
+      SERVICE_TOKEN: ${SERVICE_TOKEN:?isi SERVICE_TOKEN di .env}
+      STUDENT_USERNAME: ${STUDENT_USERNAME:?isi STUDENT_USERNAME di .env}
+      STUDENT_PASSWORD: ${STUDENT_PASSWORD:?isi STUDENT_PASSWORD di .env}
+      TZ: Asia/Jakarta
+    ports:
+      - "127.0.0.1:8001:8001" # REST A (+ /docs)
+    volumes:
+      - app-a-data:/data # database A terpisah dari database B
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+      # Sengaja TIDAK menunggu app-b: A tetap hidup saat B mati dan menampilkan error yang jujur.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8001/health/ready', timeout=3).status == 200 else 1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+    restart: unless-stopped
+
+  # UI A: HTML+JS statis via nginx; /api/* diteruskan ke app-a (tanpa CORS).
+  web-a:
+    build:
+      context: ./web-a
+    ports:
+      - "127.0.0.1:3000:80"
+    depends_on:
+      - app-a
+    deploy:
+      resources:
+        limits:
+          memory: 64m
+    restart: unless-stopped
+
   # UI B: HTML+JS statis via nginx; /api/* diteruskan ke app-b (tanpa CORS).
   web-b:
     build:
@@ -136,3 +189,4 @@ volumes:
   rabbitmq-data:
   kafka-data:
   app-b-data:
+  app-a-data:

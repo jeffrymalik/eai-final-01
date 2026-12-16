@@ -12,3 +12,6 @@ backup/
 
 # stub gRPC hasil generate dari contracts/kantin.proto
 app-b/app/pb/
+
+# stub gRPC A (dibuat saat build image / test)
+app-a/app/pb/
