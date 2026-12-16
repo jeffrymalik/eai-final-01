@@ -4,21 +4,31 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Pemesanan Kantin</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Karla:wght@400;500;600;700&family=Playfair+Display+SC:wght@700&display=swap">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header class="topbar">
-    <div class="brand">Pemesanan Kantin <span class="muted">· Mahasiswa</span></div>
-    <nav id="nav" class="nav"></nav>
+    <a class="brand" href="#/" aria-label="Kantin, ke halaman menu">
+      <svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
+        <rect width="32" height="32" rx="9" fill="#dc2626"/>
+        <path d="M7 15h18a9 9 0 0 1-18 0z" fill="#fff"/>
+        <path d="M11.5 11c0-2 2-2 2-4M16 11c0-2 2-2 2-4M20.5 11c0-2 2-2 2-4" stroke="#fde68a" stroke-width="1.8" fill="none" stroke-linecap="round"/>
+      </svg>
+      <span class="brand-name">Kantin</span>
+    </a>
+    <nav id="nav" class="nav" aria-label="Navigasi utama"></nav>
     <div id="topbar-right" class="topbar-right"></div>
   </header>
 
   <!-- Banner error koneksi/API: ditampilkan apa adanya, tidak pernah "sukses palsu" -->
-  <div id="banner" class="banner" hidden></div>
+  <div id="banner" class="banner" role="alert" hidden></div>
 
-  <main id="app"></main>
+  <main id="app" tabindex="-1"></main>
 
-  <div id="toast" class="toast" hidden></div>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
   <script src="app.js"></script>
 </body>

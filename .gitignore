@@ -19,3 +19,6 @@ app-a/app/pb/
 # file lokal: panduan PDF dari dosen dan setting editor
 panduan/
 .vscode/
+
+# skill lokal Claude Code (dipasang lewat uipro), bukan bagian tugas
+.claude/

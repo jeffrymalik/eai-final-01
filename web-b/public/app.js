@@ -3,7 +3,7 @@
  *
  * Tampilan (hash routing):
  *   #/login          login operator
- *   #/               antrean + ringkasan + kontrol worker
+ *   #/               papan antrean (kanban) + ringkasan + kontrol worker
  *   #/orders/<id>    detail pesanan + timeline event + tombol ubah status
  *
  * Semua panggilan lewat /api (diteruskan nginx ke app-b). Token operator disimpan di
@@ -37,14 +37,34 @@ const REASON_LABEL = {
   RETRY_EXHAUSTED: "Gagal setelah 3x percobaan",
 };
 const ACTIVE = new Set(["ACCEPTED", "PREPARING", "READY"]);
+const LANES = [
+  ["ACCEPTED", "Pesanan masuk", "Belum dimasak"],
+  ["PREPARING", "Sedang dimasak", "Di dapur"],
+  ["READY", "Siap diambil", "Menunggu pemesan"],
+];
 const FILTERS = [
-  ["ACTIVE", "Aktif"],
+  ["ACTIVE", "Papan aktif"],
   ["ALL", "Semua"],
-  ["READY", "Siap diambil"],
   ["PICKED_UP", "Sudah diambil"],
   ["REJECTED", "Ditolak"],
   ["FAILED", "Gagal"],
 ];
+const FLOW = ["ACCEPTED", "PREPARING", "READY", "PICKED_UP"];
+
+const ICON = {
+  play: '<path d="M7 5v14l11-7z"/>',
+  pause: '<path d="M8 5v14M16 5v14"/>',
+  back: '<path d="M15 5l-7 7 7 7"/>',
+  inbox: '<path d="M4 13l2.5-7h11l2.5 7v6H4z"/><path d="M4 13h5l1 2h4l1-2h5"/>',
+  alert: '<path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17v.01"/>',
+  box: '<path d="M4 8l8-4 8 4v8l-8 4-8-4z"/><path d="M4 8l8 4 8-4M12 12v8"/>',
+  send: '<path d="M4 12l16-8-6 16-2-6z"/>',
+  arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>',
+  clock: '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>',
+};
+function icon(name, cls = "ic") {
+  return `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICON[name] || ""}</svg>`;
+}
 
 const state = {
   token: sessionStorage.getItem("b_token"),
@@ -52,6 +72,7 @@ const state = {
   filter: "ACTIVE",
   pollTimer: null,
   busy: new Set(), // transaction_id yang sedang diubah statusnya (cegah klik ganda)
+  techOpen: false,
 };
 
 // ---------- util ----------
@@ -69,6 +90,13 @@ function time(iso) {
   if (!iso) return "-";
   const d = new Date(iso);
   return isNaN(d) ? esc(iso) : d.toLocaleTimeString("id-ID", { hour12: false });
+}
+
+function ago(iso) {
+  const d = new Date(iso);
+  if (!iso || isNaN(d)) return "";
+  const min = Math.max(0, Math.round((Date.now() - d) / 60000));
+  return min < 1 ? "baru saja" : min < 60 ? `${min} mnt lalu` : `${Math.floor(min / 60)} j ${min % 60} mnt lalu`;
 }
 
 function rupiah(n) {
@@ -177,31 +205,43 @@ function renderTopbar() {
     return;
   }
   el.innerHTML = `
-    <span id="sys-status" class="sys"></span>
-    <span class="muted">${esc(state.username)}</span>
+    <span id="sys-status" class="sys" tabindex="0">Memeriksa sistem...</span>
+    <span class="who">${esc(state.username)}</span>
     <button class="btn btn-ghost" id="btn-logout">Keluar</button>`;
   document.getElementById("btn-logout").onclick = () => logout("Anda sudah keluar.");
 }
 
 function renderLogin() {
   $app.innerHTML = `
-    <section class="card login">
-      <h1>Masuk operator dapur</h1>
-      <form id="login-form">
-        <label>Username <input name="username" autocomplete="username" required maxlength="50"></label>
-        <label>Password <input name="password" type="password" autocomplete="current-password" required maxlength="200"></label>
-        <p id="login-error" class="error" hidden></p>
-        <button class="btn btn-primary" type="submit">Masuk</button>
-      </form>
-    </section>`;
+    <div class="login-wrap">
+      <section class="panel login">
+        <p class="eyebrow">Dapur Kantin</p>
+        <h1>Masuk operator</h1>
+        <p class="muted">Kelola antrean pesanan dari aplikasi pemesanan mahasiswa.</p>
+        <form id="login-form" novalidate>
+          <label for="username">Username</label>
+          <input id="username" name="username" autocomplete="username" required maxlength="50">
+          <label for="password">Password</label>
+          <input id="password" name="password" type="password" autocomplete="current-password" required maxlength="200">
+          <p id="login-error" class="error" role="alert" hidden></p>
+          <button class="btn btn-primary btn-block" type="submit">Masuk</button>
+        </form>
+      </section>
+    </div>`;
   const form = document.getElementById("login-form");
   form.username.focus();
   form.onsubmit = async (ev) => {
     ev.preventDefault();
     const errEl = document.getElementById("login-error");
     errEl.hidden = true;
+    if (!form.username.value.trim() || !form.password.value) {
+      errEl.textContent = "Username dan password wajib diisi.";
+      errEl.hidden = false;
+      return;
+    }
     const btn = form.querySelector("button");
     btn.disabled = true;
+    btn.textContent = "Memeriksa...";
     try {
       const res = await api("/v1/auth/login", {
         method: "POST",
@@ -216,6 +256,7 @@ function renderLogin() {
       errEl.textContent = err.message;
       errEl.hidden = false;
       btn.disabled = false;
+      btn.textContent = "Masuk";
     }
   };
 }
@@ -242,12 +283,12 @@ async function advance(order) {
   }
 }
 
-function actionButton(order) {
+function actionButton(order, big = false) {
   const action = NEXT_ACTION[order.status];
   if (!action) return "";
   const busy = state.busy.has(order.transaction_id);
-  return `<button class="btn btn-primary btn-sm" data-advance="${esc(order.transaction_id)}" ${busy ? "disabled" : ""}>
-    ${busy ? "Menyimpan..." : esc(action.label)}</button>`;
+  return `<button class="btn btn-act act-${esc(order.status)} ${big ? "btn-lg" : "btn-block"}" data-advance="${esc(order.transaction_id)}" ${busy ? "disabled" : ""}>
+    ${busy ? '<span class="spin" aria-hidden="true"></span> Menyimpan...' : `${esc(action.label)} ${icon("arrow", "ic ic-sm")}`}</button>`;
 }
 
 function bindActionButtons(orders) {
@@ -255,82 +296,120 @@ function bindActionButtons(orders) {
   $app.querySelectorAll("[data-advance]").forEach((btn) => {
     btn.onclick = (ev) => {
       ev.stopPropagation();
+      ev.preventDefault();
       const order = byId.get(btn.dataset.advance);
       if (order) advance(order);
     };
   });
 }
 
-// ---------- antrean + ringkasan + worker ----------
-
-function renderSummary(summary) {
-  const c = summary.orders_by_status;
-  const tiles = ["ACCEPTED", "PREPARING", "READY", "PICKED_UP", "REJECTED", "FAILED"]
-    .map((s) => `<div class="tile"><div class="tile-num">${c[s] ?? 0}</div><div class="tile-label">${badge(s)}</div></div>`)
-    .join("");
-  const low = summary.low_stock.length
-    ? summary.low_stock
-        .map((m) => `<li><span>${esc(m.name)}</span><b class="${m.portions_left === 0 ? "danger" : ""}">${m.portions_left}</b>${m.is_active ? "" : ' <span class="muted">(nonaktif)</span>'}</li>`)
-        .join("")
-    : '<li class="muted">Semua menu stoknya aman</li>';
-  return `
-    <section class="card">
-      <h2>Ringkasan</h2>
-      <div class="tiles">${tiles}</div>
-      <div class="summary-foot">
-        <div>
-          <h3>Stok menipis (≤ 5 porsi)</h3>
-          <ul class="lowstock">${low}</ul>
-        </div>
-        <div>
-          <h3>Event belum terkirim ke Kafka</h3>
-          <p class="big ${summary.outbox_pending ? "warn" : ""}">${summary.outbox_pending}</p>
-        </div>
-      </div>
-    </section>`;
-}
+// ---------- papan + ringkasan + worker ----------
 
 function renderWorker(worker) {
   const paused = worker.worker === "PAUSED";
   return `
-    <section class="card worker ${paused ? "worker-paused" : ""}">
-      <h2>Worker pesanan (RabbitMQ)</h2>
-      <p class="worker-state">${paused ? "⏸ PAUSED" : "▶ RUNNING"}</p>
-      <p>Pesanan menunggu di queue: <b>${worker.queue_depth ?? "?"}</b></p>
-      <p class="muted">${paused
-        ? "Pesanan baru tetap masuk ke queue dan akan diproses saat worker dilanjutkan."
+    <section class="panel worker ${paused ? "is-paused" : "is-running"}" aria-labelledby="worker-title">
+      <div class="worker-head">
+        <span class="led" aria-hidden="true"></span>
+        <div>
+          <h2 id="worker-title">Worker pesanan</h2>
+          <p class="worker-state">${paused ? "Dijeda" : "Berjalan"}</p>
+        </div>
+      </div>
+      <div class="worker-q">
+        <span class="num">${worker.queue_depth ?? "?"}</span>
+        <span class="muted">pesan menunggu di queue RabbitMQ</span>
+      </div>
+      <p class="muted small">${paused
+        ? "Pesanan baru tetap masuk ke queue dan diproses saat worker dilanjutkan."
         : "Pesanan baru dari aplikasi pemesanan diproses otomatis."}</p>
-      <button class="btn ${paused ? "btn-primary" : "btn-warn"}" id="btn-worker">${paused ? "Lanjutkan worker" : "Jeda worker"}</button>
+      <button class="btn ${paused ? "btn-primary" : "btn-warn"} btn-block" id="btn-worker">
+        ${paused ? `${icon("play")} Lanjutkan worker` : `${icon("pause")} Jeda worker`}</button>
     </section>`;
 }
 
-function renderOrderTable(orders) {
-  const shown = orders.filter((o) =>
-    state.filter === "ALL" ? true : state.filter === "ACTIVE" ? ACTIVE.has(o.status) : o.status === state.filter);
-  const tabs = FILTERS.map(([key, label]) =>
-    `<button class="tab ${state.filter === key ? "tab-on" : ""}" data-filter="${key}">${label}</button>`).join("");
+function renderStats(summary) {
+  const c = summary.orders_by_status;
+  const stat = (s, key) => `
+    <button class="stat st-${s} ${state.filter === key ? "on" : ""}" data-filter="${key}" aria-pressed="${state.filter === key}">
+      <span class="num">${c[s] ?? 0}</span><span class="lbl">${esc(STATUS_LABEL[s])}</span></button>`;
+  return `
+    <div class="stats" aria-label="Ringkasan pesanan per status">
+      ${stat("ACCEPTED", "ACTIVE")}${stat("PREPARING", "ACTIVE")}${stat("READY", "ACTIVE")}
+      ${stat("PICKED_UP", "PICKED_UP")}${stat("REJECTED", "REJECTED")}${stat("FAILED", "FAILED")}
+    </div>`;
+}
+
+function renderSide(summary) {
+  const low = summary.low_stock.length
+    ? summary.low_stock.map((m) => `
+        <li><span>${esc(m.name)}${m.is_active ? "" : ' <span class="muted">(nonaktif)</span>'}</span>
+          <b class="num ${m.portions_left === 0 ? "danger" : "warn"}">${m.portions_left}</b></li>`).join("")
+    : '<li class="muted">Semua menu stoknya aman.</li>';
+  return `
+    <section class="panel">
+      <h2>${icon("box")} Stok menipis <span class="muted small">≤ 5 porsi</span></h2>
+      <ul class="lowstock">${low}</ul>
+    </section>
+    <section class="panel outbox ${summary.outbox_pending ? "has-pending" : ""}">
+      <h2>${icon("send")} Event ke Kafka</h2>
+      <p><span class="num">${summary.outbox_pending}</span> <span class="muted">belum terkirim</span></p>
+    </section>`;
+}
+
+function ticket(o) {
+  return `
+    <article class="ticket st-${esc(o.status)}">
+      <a class="ticket-link" href="#/orders/${esc(o.transaction_id)}" aria-label="Detail pesanan nomor ${esc(o.queue_number ?? "")}">
+        <div class="ticket-head">
+          <span class="qn">#${esc(o.queue_number ?? "-")}</span>
+          <span class="ticket-time">${icon("clock", "ic ic-sm")} ${time(o.received_at)}</span>
+        </div>
+        <p class="ticket-name">${esc(o.pickup_name || "-")}</p>
+        <ul class="ticket-items">${o.items.map((i) => `<li><b class="num">${i.quantity}×</b> ${esc(i.name)}</li>`).join("")}</ul>
+        ${o.note ? `<p class="note">Catatan: ${esc(o.note)}</p>` : ""}
+        <p class="ticket-meta">${ago(o.received_at)} · v${o.aggregate_version}</p>
+      </a>
+      ${actionButton(o)}
+    </article>`;
+}
+
+function renderBoard(orders) {
+  return `<div class="board">${LANES.map(([s, title, sub]) => {
+    const list = orders.filter((o) => o.status === s);
+    return `
+      <section class="lane lane-${s}" aria-labelledby="lane-${s}">
+        <header class="lane-head">
+          <h2 id="lane-${s}">${title} <span class="count">${list.length}</span></h2>
+          <span class="muted small">${sub}</span>
+        </header>
+        <div class="lane-body">${list.length ? list.map(ticket).join("") : `<p class="lane-empty">Kosong</p>`}</div>
+      </section>`;
+  }).join("")}</div>`;
+}
+
+function renderList(orders) {
+  const shown = orders.filter((o) => state.filter === "ALL" || o.status === state.filter);
   const rows = shown.length
     ? shown.map((o) => `
-        <tr data-open="${esc(o.transaction_id)}" class="clickable">
-          <td class="q">${o.queue_number ? "#" + o.queue_number : "-"}</td>
+        <tr data-open="${esc(o.transaction_id)}" class="clickable" tabindex="0">
+          <td class="qn">#${esc(o.queue_number ?? "-")}</td>
           <td>${esc(o.pickup_name || "-")}</td>
           <td>${o.items.map((i) => `${esc(i.name)} ×${i.quantity}`).join("<br>")}${o.note ? `<div class="note">Catatan: ${esc(o.note)}</div>` : ""}</td>
           <td>${badge(o.status)}${o.status_reason ? `<div class="reason">${reasonText(o.status_reason)}</div>` : ""}</td>
-          <td class="muted">v${o.aggregate_version}</td>
-          <td class="muted">${time(o.received_at)}</td>
+          <td class="num muted">v${o.aggregate_version}</td>
+          <td class="num muted">${time(o.received_at)}</td>
           <td>${actionButton(o)}</td>
         </tr>`).join("")
-    : `<tr><td colspan="7" class="muted center">Tidak ada pesanan${state.filter === "ACTIVE" ? " aktif" : ""}.</td></tr>`;
+    : `<tr><td colspan="7" class="muted center">Tidak ada pesanan.</td></tr>`;
   return `
-    <section class="card">
-      <div class="card-head">
-        <h2>Antrean pesanan</h2>
-        <div class="tabs">${tabs}</div>
+    <section class="panel table-panel">
+      <div class="scroll">
+        <table class="orders stack">
+          <thead><tr><th>No.</th><th>Pemesan</th><th>Item</th><th>Status</th><th>Versi</th><th>Masuk</th><th>Aksi</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
       </div>
-      <table class="orders">
-        <thead><tr><th>No.</th><th>Pemesan</th><th>Item</th><th>Status</th><th>Versi</th><th>Masuk</th><th></th></tr></thead>
-        <tbody>${rows}</tbody>
-      </table>
     </section>`;
 }
 
@@ -340,15 +419,27 @@ async function loadDashboard() {
     api("/v1/operator/summary"),
     api("/v1/operator/worker"),
   ]);
+  const tabs = FILTERS.map(([key, label]) =>
+    `<button class="tab ${state.filter === key ? "tab-on" : ""}" data-filter="${key}" aria-pressed="${state.filter === key}">${label}</button>`).join("");
   $app.innerHTML = `
-    <div class="grid">
-      <div class="col-main">${renderOrderTable(orders)}</div>
-      <div class="col-side">${renderWorker(worker)}${renderSummary(summary)}</div>
-    </div>
-    <p class="muted small">Diperbarui ${time(new Date().toISOString())} · otomatis setiap ${POLL_MS / 1000} detik</p>`;
+    <div class="dash">
+      <div class="dash-main">
+        ${renderStats(summary)}
+        <div class="toolbar">
+          <div class="tabs" role="group" aria-label="Tampilan antrean">${tabs}</div>
+          <span class="muted small live"><span class="led led-sm" aria-hidden="true"></span>Diperbarui ${time(new Date().toISOString())} · tiap ${POLL_MS / 1000} detik</span>
+        </div>
+        ${state.filter === "ACTIVE" ? renderBoard(orders) : renderList(orders)}
+      </div>
+      <aside class="dash-side">${renderWorker(worker)}${renderSide(summary)}</aside>
+    </div>`;
 
   $app.querySelectorAll("[data-filter]").forEach((b) => (b.onclick = () => { state.filter = b.dataset.filter; refresh(); }));
-  $app.querySelectorAll("[data-open]").forEach((tr) => (tr.onclick = () => { location.hash = `#/orders/${tr.dataset.open}`; }));
+  $app.querySelectorAll("[data-open]").forEach((tr) => {
+    tr.onclick = () => { location.hash = `#/orders/${tr.dataset.open}`; };
+    tr.onkeydown = (ev) => { if (ev.key === "Enter") tr.onclick(); };
+  });
+  labelStackCells();
   bindActionButtons(orders);
 
   const btn = document.getElementById("btn-worker");
@@ -357,7 +448,7 @@ async function loadDashboard() {
     const paused = worker.worker === "PAUSED";
     try {
       const res = await api(`/v1/operator/worker/${paused ? "resume" : "pause"}`, { method: "POST" });
-      toast(`Worker ${res.worker}`);
+      toast(res.worker === "PAUSED" ? "Worker dijeda" : "Worker berjalan lagi");
     } catch (err) {
       toast(`Gagal: ${err.message}`, "error");
     }
@@ -365,7 +456,22 @@ async function loadDashboard() {
   };
 }
 
+// Label sel tabel untuk tampilan ponsel (setiap baris menjadi kartu)
+function labelStackCells() {
+  $app.querySelectorAll("table.stack").forEach((t) => {
+    const heads = [...t.querySelectorAll("thead th")].map((th) => th.textContent);
+    t.querySelectorAll("tbody tr").forEach((tr) => [...tr.cells].forEach((td, i) => { td.dataset.l = heads[i] || ""; }));
+  });
+}
+
 // ---------- detail ----------
+
+function flow(order) {
+  if (!FLOW.includes(order.status)) return "";
+  const at = FLOW.indexOf(order.status);
+  return `<ol class="flow" aria-label="Alur status">${FLOW.map((s, i) => `
+    <li class="${i < at ? "done" : i === at ? "now" : ""}" ${i === at ? 'aria-current="step"' : ""}>${esc(STATUS_LABEL[s])}</li>`).join("")}</ol>`;
+}
 
 async function loadDetail(txid) {
   let order;
@@ -373,52 +479,61 @@ async function loadDetail(txid) {
     order = await api(`/v1/operator/orders/${encodeURIComponent(txid)}`);
   } catch (err) {
     if (err.status === 404) {
-      $app.innerHTML = `<section class="card"><p>Pesanan tidak ditemukan.</p><a href="#/">← Kembali ke antrean</a></section>`;
+      $app.innerHTML = `<a href="#/" class="back">${icon("back", "ic ic-sm")} Kembali ke antrean</a><section class="panel"><p>Pesanan tidak ditemukan.</p></section>`;
       return;
     }
     throw err;
   }
   const timeline = order.timeline.map((t) => `
       <li>
-        <div class="tl-head">v${t.aggregate_version} · ${t.previous_status ? badge(t.previous_status) + " → " : ""}${badge(t.status)}
+        <div class="tl-head"><span class="num muted">v${t.aggregate_version}</span>
+          ${t.previous_status ? badge(t.previous_status) + icon("arrow", "ic ic-sm muted") : ""}${badge(t.status)}
           ${t.reason ? `<span class="reason">${reasonText(t.reason)}</span>` : ""}</div>
         <div class="muted small">${time(t.occurred_at)} ·
           ${t.delivery === "SENT"
-            ? `terkirim ke Kafka ${time(t.sent_at)}`
-            : '<span class="warn">belum terkirim ke Kafka (PENDING)</span>'}
-          · event_id <code>${esc(t.event_id)}</code></div>
+            ? `<span class="ok">terkirim ke Kafka ${time(t.sent_at)}</span>`
+            : '<span class="warn">belum terkirim ke Kafka</span>'}</div>
+        <div class="muted small">event_id <code>${esc(t.event_id)}</code></div>
       </li>`).join("");
 
   $app.innerHTML = `
-    <a href="#/" class="back">← Kembali ke antrean</a>
-    <div class="grid">
-      <section class="card col-main">
-        <div class="card-head">
-          <h2>Pesanan ${order.queue_number ? "#" + order.queue_number : ""} · ${esc(order.pickup_name || "-")}</h2>
-          ${badge(order.status)}
-        </div>
+    <a href="#/" class="back">${icon("back", "ic ic-sm")} Kembali ke antrean</a>
+    <section class="panel detail-hero st-${esc(order.status)}">
+      <div class="dh-q"><span class="muted small">Antrean</span><span class="qn">#${esc(order.queue_number ?? "-")}</span></div>
+      <div class="dh-main">
+        <div class="dh-top">${badge(order.status)}<span class="muted">masuk ${time(order.received_at)} · ${ago(order.received_at)}</span></div>
+        <h1>${esc(order.pickup_name || "-")}</h1>
         ${order.status_reason ? `<p class="reason">Alasan: ${reasonText(order.status_reason)}</p>` : ""}
-        <table class="items">
-          <thead><tr><th>Menu</th><th>Jumlah</th></tr></thead>
-          <tbody>${order.items.map((i) => `<tr><td>${esc(i.name)} <span class="muted">${esc(i.menu_id)}</span></td><td>×${i.quantity}</td></tr>`).join("")
-            || '<tr><td colspan="2" class="muted">Tidak ada item (command tidak valid)</td></tr>'}</tbody>
-        </table>
-        <p>Total: <b>${rupiah(order.total_price)}</b></p>
+        ${flow(order)}
+      </div>
+      <div class="dh-act">${actionButton(order, true) || '<span class="muted">Tidak ada tindakan lanjutan untuk status ini.</span>'}</div>
+    </section>
+    <div class="detail-grid">
+      <section class="panel">
+        <h2>Item pesanan</h2>
+        <ul class="items">${order.items.map((i) => `
+          <li><b class="num">${i.quantity}×</b><span>${esc(i.name)}</span><span class="muted num">${esc(i.menu_id)}</span></li>`).join("")
+          || '<li class="muted">Tidak ada item (command tidak valid)</li>'}</ul>
+        <p class="total"><span class="muted">Total</span><b class="num">${rupiah(order.total_price)}</b></p>
         ${order.note ? `<p class="note">Catatan: ${esc(order.note)}</p>` : ""}
-        <div class="actions">${actionButton(order) || '<span class="muted">Tidak ada tindakan lanjutan untuk status ini.</span>'}</div>
-        <dl class="meta">
-          <dt>transaction_id</dt><dd><code>${esc(order.transaction_id)}</code></dd>
-          <dt>correlation_id</dt><dd><code>${esc(order.correlation_id)}</code></dd>
-          <dt>Versi</dt><dd>v${order.aggregate_version}</dd>
-          <dt>Masuk</dt><dd>${time(order.received_at)}</dd>
-          <dt>Diperbarui</dt><dd>${time(order.updated_at)}</dd>
-        </dl>
+        <details class="tech">
+          <summary>Info teknis</summary>
+          <dl class="meta">
+            <dt>transaction_id</dt><dd><code>${esc(order.transaction_id)}</code></dd>
+            <dt>correlation_id</dt><dd><code>${esc(order.correlation_id)}</code></dd>
+            <dt>Versi</dt><dd class="num">v${order.aggregate_version}</dd>
+            <dt>Diperbarui</dt><dd class="num">${time(order.updated_at)}</dd>
+          </dl>
+        </details>
       </section>
-      <section class="card col-side">
+      <section class="panel">
         <h2>Timeline event</h2>
         <ol class="timeline">${timeline || '<li class="muted">Belum ada event</li>'}</ol>
       </section>
     </div>`;
+  const det = $app.querySelector("details.tech");
+  det.open = state.techOpen;
+  det.ontoggle = () => { state.techOpen = det.open; };
   bindActionButtons([order]);
 }
 
@@ -432,7 +547,7 @@ async function loadSystemStatus() {
     const data = await res.json();
     const bad = Object.entries(data.components).filter(([, c]) => !c.ok).map(([name]) => name);
     el.className = `sys ${bad.length ? "sys-bad" : "sys-ok"}`;
-    el.textContent = bad.length ? `Sistem bermasalah: ${bad.join(", ")}` : "Sistem siap";
+    el.textContent = bad.length ? `Bermasalah: ${bad.join(", ")}` : "Sistem siap";
     el.title = Object.entries(data.components).map(([n, c]) => `${n}: ${c.detail}`).join("\n");
   } catch {
     el.className = "sys sys-bad";
@@ -454,7 +569,7 @@ async function refresh() {
     else await loadDashboard();
     banner(null);
   } catch (err) {
-    if (err.status !== 401) banner(`⚠ ${err.message}. Data yang tampil mungkin sudah tidak terbaru; mencoba lagi otomatis...`);
+    if (err.status !== 401) banner(`${err.message}. Data yang tampil mungkin sudah tidak terbaru; mencoba lagi otomatis...`);
   }
   loadSystemStatus();
 }
@@ -471,7 +586,8 @@ function route() {
     renderLogin();
     return;
   }
-  $app.innerHTML = '<p class="muted">Memuat...</p>';
+  window.scrollTo(0, 0);
+  $app.innerHTML = '<p class="muted loading"><span class="spin" aria-hidden="true"></span> Memuat...</p>';
   refresh();
   state.pollTimer = setInterval(refresh, POLL_MS);
 }
