@@ -36,6 +36,10 @@ bagiannya.
 - Commit utama: `b6f1dd8` (kontrak), `3fa676a` (compose + skeleton), `084358d` (DB + seed),
   `9bd0a9e` (REST menu), `7d9a4b8` (gRPC), `ac52c78` (worker), `008b6e2` (outbox Kafka),
   `97bd6f6` (API operator), `f111429` (UI B), `3d50d80` (test + recovery + operasi)
+- PR #3 `docs/final-docs`: https://github.com/jeffrymalik/eai-final-01/pull/3
+  (`b0e13ed`: README, CONTRIBUTIONS, dan isi `docs/`)
+- PR #4 `ui/redesign`: https://github.com/jeffrymalik/eai-final-01/pull/4
+  (`a05630e`: redesign tampilan web-a dan web-b)
 
 **Test yang dikerjakan**: `tests/app_b/` — `test_prepare_order.py`, `test_api.py`,
 `test_grpc_and_dispatcher.py`, `test_integration_broker.py`.

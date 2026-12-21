@@ -211,6 +211,47 @@ Untuk kembali ke versi terbaru: `git checkout main` lalu `docker compose up -d -
 
 Pengaturan simulasi hanya bisa diubah di `.env` server, tidak terbuka untuk pengguna UI.
 
+### Reset data demo
+
+Ada tiga tingkat reset. Pilih yang paling ringan yang cukup.
+
+| Tingkat | Yang berubah | Yang tetap |
+|---|---|---|
+| 1. Reset porsi | Porsi 22 menu kembali ke nilai seed | Pesanan, riwayat, akun, queue, topic |
+| 2. Uji bersih di project terpisah | Stack baru dengan data kosong | Seluruh data stack utama (`kantin`) |
+| 3. Reset total | Semua data A, B, RabbitMQ, dan Kafka dihapus lalu seed dibuat ulang | Kode dan `.env` |
+
+**1. Reset porsi**: `docker compose exec app-b python -m app.seed --reset-portions`.
+
+**2. Uji bersih tanpa menghapus data utama**: jalankan stack dengan nama project lain, sehingga
+volume-nya terpisah (langkah lengkap di `docs/reproducibility.md`):
+
+```powershell
+docker compose stop                              # port sama, stack utama dihentikan dulu
+docker compose -p kantin-fresh up -d --build
+# ... uji ...
+docker compose -p kantin-fresh down -v           # hanya menghapus volume kantin-fresh
+docker compose start                             # stack utama kembali dengan data lamanya
+```
+
+**3. Reset total** (misalnya sebelum demo). Data yang dihapus tidak bisa dikembalikan, jadi
+backup dulu bila perlu (§5):
+
+```powershell
+docker compose down -v           # hapus container + volume: DB A, DB B, RabbitMQ, Kafka
+docker compose up -d --build     # buat ulang; seed menu dan akun demo berjalan otomatis
+docker compose ps                # tunggu app-a dan app-b (healthy)
+curl.exe -s http://localhost:8001/health/ready
+curl.exe -s http://localhost:8002/health/ready
+```
+
+Reset A dan B selalu bersamaan. Menghapus database salah satu aplikasi saja membuat keduanya
+tidak sinkron: pesanan di A tanpa pasangan di B, atau event Kafka lama yang dibaca ulang
+dengan offset yang tidak cocok.
+
+Akun demo hanya dibuat jika belum ada (`INSERT OR IGNORE`). Perubahan username/password di
+`.env` baru berlaku setelah reset total.
+
 ## 8. Test
 
 ```powershell

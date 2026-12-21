@@ -58,34 +58,44 @@ dari laptop lain.
 
 | Item | Nilai |
 |---|---|
-| Tanggal | 2026-12-17 |
+| Tanggal | 2026-12-21 |
 | OS | Windows 11 Home Single Language (build 26300) |
 | Docker / Compose | 29.9.3 / v5.7.0 |
-| Commit SHA | `5c92ebe130d51cc0be6f8b7efb2b1b1a2e08bbbb` |
+| Python (test dari host) | 3.14.8 |
+| Commit SHA | `27bb6d6d0876456192f55e9072e45e88de5dfa3f` |
+| Project Compose | `kantin-fresh` (volume terpisah dari stack utama) |
 
 | Langkah | Hasil |
 |---|---|
-| 1–2 Clone dan `.env` | ✅ `compose config --quiet` exit 0 |
-| 3–4 Startup | ✅ build + up 48 s, `/health/ready` A dan B 200 setelah 9 s, seed terbentuk otomatis |
-| 5 Transaksi penuh | ✅ `PENDING → ACCEPTED v1 → PREPARING v2 → READY v3 → PICKED_UP v4`, `correlation_id` sama di A dan B |
-| 6 Test | ✅ A 39 passed, B 37 passed; integrasi A 2 passed, B 4 passed |
-| 7 Pause/resume worker | ✅ pesanan menunggu di queue, setelah resume `ACCEPTED` |
-| 8 Duplikat | ✅ porsi MN-001 20 → 18 (berkurang sekali) |
-| 9 Restart | ✅ jumlah `orders`, `outbox_command`, `inbox`, `outbox_event` sama sebelum dan sesudah |
-| 10 Replay | ✅ 13 event dibaca, 0 duplikat, DB utama tidak disentuh |
+| 1–2 Clone dan `.env` | ✅ clone ke folder baru, `.env` dari `.env.example`, `compose config --quiet` exit 0 |
+| 3–4 Startup | ✅ `up -d --build` 14 s, `/health/ready` A dan B 200 setelah 8 s, seed terbentuk otomatis (22 menu, akun demo) |
+| 5 Transaksi penuh | ✅ `PENDING → ACCEPTED v1 → PREPARING v2 → READY v3 → PICKED_UP v4` terlihat di A; `correlation_id` sama di A dan B dan muncul di log `app-a` (8 baris) dan `app-b` (10 baris) |
+| 6 Test | ✅ A 39 passed (2 skipped), B 37 passed (4 skipped); integrasi broker nyata A 2 passed, B 4 passed |
+| 7 Pause/resume worker | ✅ worker `PAUSED`, pesanan baru tetap `PENDING`, 1 pesan menunggu di `dapur.prepare-order`; setelah resume menjadi `ACCEPTED` |
+| 8 Duplikat | ✅ command yang sama dikirim 3x, porsi MN-001 20 → 18 (berkurang sekali) |
+| 9 Restart | ✅ `restart app-a app-b`: A `orders` 2 / `outbox_command` 2, B `kitchen_order` 3 / `inbox` 3 / `outbox_event` 6, sama sebelum dan sesudah |
+| 10 Replay | ✅ group `pemesanan-a-replay-20261221`: 6 event baru, 0 duplikat, 0 invalid, 3 pesanan di read model replay; DB utama A tidak disentuh |
+| Akses tidak berwenang | ✅ `POST /v1/operator/worker/pause` dengan token mahasiswa atau tanpa token ditolak 401 |
 
 Catatan:
-- Image dasar sudah ada di cache saat uji, jadi waktu build tidak termasuk download. Di perangkat
-  baru, build pertama butuh internet dan lebih lama.
-- Port 3000, 3001, 8001, 8002, 15672, dan 50051 harus kosong.
+- Langkah 5, 7, dan 10 dijalankan lewat REST API yang sama dengan yang dipakai UI (login,
+  pesan, ubah status), bukan lewat klik di browser.
+- Image dasar dan layer build sudah ada di cache Docker saat uji, jadi waktu build tidak termasuk
+  download. Di perangkat baru, build pertama butuh internet dan lebih lama.
+- Port 3000, 3001, 8001, 8002, 15672, dan 50051 harus kosong; stack utama dihentikan dengan
+  `docker compose stop` selama uji.
+- Commit setelah SHA di atas hanya mengubah dokumentasi (README, `docs/`, `.env.example`,
+  CONTRIBUTIONS) dan komentar di `web-b/public/app.js`, tidak mengubah perilaku aplikasi.
 
 ## Penggunaan memori
 
+Diukur dengan `docker stats --no-stream` setelah seluruh langkah uji.
+
 | Container | Memori / batas |
 |---|---|
-| kafka | 401,6 MiB / 1 GiB |
-| rabbitmq | 118,6 MiB / 512 MiB |
-| app-a | 86,5 MiB / 256 MiB |
-| app-b | 69,6 MiB / 256 MiB |
+| kafka | 356,2 MiB / 1 GiB |
+| rabbitmq | 108,8 MiB / 512 MiB |
+| app-a | 103,2 MiB / 256 MiB |
+| app-b | 86,7 MiB / 256 MiB |
 | web-a / web-b | ± 12 MiB / 64 MiB |
-| **Total** | **± 700 MiB** |
+| **Total** | **± 680 MiB** |

@@ -1,15 +1,3 @@
-/*
- * UI B — Dapur Kantin (operator).
- *
- * Tampilan (hash routing):
- *   #/login          login operator
- *   #/               papan antrean (kanban) + ringkasan + kontrol worker
- *   #/orders/<id>    detail pesanan + timeline event + tombol ubah status
- *
- * Semua panggilan lewat /api (diteruskan nginx ke app-b). Token operator disimpan di
- * sessionStorage. Service token A->B TIDAK pernah ada di frontend.
- * Data di-refresh dengan polling setiap POLL_MS.
- */
 "use strict";
 
 const API = "/api";
