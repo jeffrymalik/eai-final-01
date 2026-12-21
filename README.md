@@ -14,6 +14,10 @@ mengubah status sampai siap diambil (**Aplikasi B — Dapur Kantin**), lalu peme
 Masing-masing aplikasi punya UI, backend (FastAPI), dan database SQLite sendiri di volume terpisah.
 Tidak ada pembacaan database lintas aplikasi.
 
+## Video demo
+
+Video demo (3–5 menit): https://drive.google.com/file/d/1Xl4xfeNktiX3MPIwZog3uKhEtdyvWYfR/view?usp=sharing
+
 ## Isi repo
 
 | Lokasi | Isi |
@@ -144,6 +148,8 @@ Hasil terakhir ada di [`docs/test-report.md`](docs/test-report.md).
 
 Menghentikan tanpa menghapus data: `docker compose stop` (nyalakan lagi: `docker compose start`).
 **Jangan** memakai `docker compose down -v` untuk shutdown rutin karena menghapus semua volume.
+Cara reset data demo (porsi saja, uji bersih, atau reset total) ada di
+[`docs/operations.md`](docs/operations.md) §7 bagian *Reset data demo*.
 
 ## Troubleshooting
 
